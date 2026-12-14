@@ -12,7 +12,7 @@
 
 ## 現在の状態
 
-骨組みの段階です。
+公開前です。編集画面と公開ページの実装はあり、公開シェアの本番側（テーブルと関数）と、catalog・紹介ページへの登録が残っています。
 
 | 機能 | 状態 |
 |---|---|
@@ -21,10 +21,10 @@
 | 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
 | データのアップロード（CSV / TSV）、起点・行き先の列の割り当て | 実装済み |
 | `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。catalog には未登録なので、いまは `data/sample.csv` に落ちる |
-| プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリに未登録なので、実際の保存は未確認 |
+| プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリには登録済み。ログインしての実際の保存は未確認 |
 | SVG / PNG / CSV / JSON の書き出し、凡例 | 実装済み |
-| 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 未実装 |
-| APIレジストリ、catalog、紹介ページ | 未登録 |
+| 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 画面側は実装済み。本番にテーブルと関数がまだ無いので、シェアの発行は失敗します（下の「公開シェア」） |
+| catalog、紹介ページ | 未登録 |
 
 設計と残りの手順は `docs/HANDOFF.md` にあります。試作は `prototype/` に残しています。
 
@@ -49,11 +49,13 @@ node --check js/app.js
 ## 構成
 
 - `index.html`：編集画面
+- `share.html`：公開ページ（`?id=<シェアのid>`、埋め込みは `&embed=1`）
 - `js/core.js`：DOMに触れない計算部分（ブラウザとnodeの両方で動く）。`SETTINGS_SPEC` もここ
-- `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）
-- `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/style.css`：このツール固有
+- `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）。`index.html` と `share.html` の両方が読みます。ページに `#dvz-sidebar` があれば編集画面、無ければ公開ページとして動きます
+- `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/chart.css`：地図・`#dvz-controls`・ツールチップ（編集画面と公開ページで共用）。`css/style.css`：編集画面だけ。`css/share.css`：公開ページだけ
 - `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
 - `data/sample.csv`：ローカル確認用のサンプル
+- `supabase/migrations/`：シェア用テーブルの SQL
 
 ## データの読み込み順
 
@@ -71,6 +73,19 @@ node --check js/app.js
 - 注釈（`annotateTitle`、`annotateSource`、`annotateSourceUrl`、`legendPosition`）は `settings` とトップレベルの両方に書きます。読むときは、空でない方を採ります
 
 復元は `window.DistanceCartogram.loadChartData()` の1か所です。JSON の書き出しは `chartData` と同じ内容です。
+
+## 公開シェア
+
+保存済みプロジェクト → Edge Function `publish-distance-cartogram-share` → テーブル `distance_cartogram_shares` → `share.html?id=<id>` の順です。
+
+- ヘッダーの「シェア」は、未保存なら保存を促して保存の画面を開きます。保存済みなら関数を呼び、公開URLと埋め込みコードを出します。同じプロジェクトをもう一度シェアすると、同じ行を更新します（URLは変わりません）
+- 関数の定義は `dataviz-core`（`_app_core/supabase/functions/publish-distance-cartogram-share/`）にあります。このリポジトリには置きません。デプロイの手順は `_app_core/supabase/README.md`
+- テーブルの SQL は `supabase/migrations/20261215_create_distance_cartogram_shares.sql`。誰でも読めて、ブラウザからは書けません（書くのは関数だけ）
+- 公開ページは、保存データに入っている表と設定を `loadChartData()` で復元します。プロジェクトの復元と同じ経路です
+- 閲覧者が使える操作は、編集画面と同じ `#dvz-controls`（起点、表示、値の列）です
+- OG 画像は作っていません
+
+**本番への適用は未実施です（2026-12-15）。** テーブルの作成と関数のデプロイは本番の変更なので、対象・コマンド・戻し方を示してオーナーの承認を得てから行います。
 
 ## データ形式
 

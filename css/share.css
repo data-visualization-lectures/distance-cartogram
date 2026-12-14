@@ -1,0 +1,39 @@
+/* distance-cartogram public page, on top of dvz-share-shell.v1.css and css/chart.css */
+
+body.dvz-share-shell--document {
+  --dvz-share-chart-height: clamp(360px, 68vh, 820px);
+  --dvz-share-chart-padding: 0;
+}
+
+#chart-container {
+  position: relative;
+  height: var(--dvz-share-chart-height);
+  min-height: 320px;
+  overflow: hidden;
+}
+
+body.dvz-share-shell--document #chart-container svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#dvz-content #chart-source,
+#dvz-content #chart-source a {
+  color: #9ca3af;
+}
+
+#dvz-content #chart-source a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+#dvz-content #chart-source a:hover {
+  text-decoration: none;
+}
+
+html.dvz-embed body.dvz-share-shell--document #chart-container {
+  height: calc(100vh - 120px);
+  height: calc(100dvh - 120px);
+  min-height: 260px;
+}

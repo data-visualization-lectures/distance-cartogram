@@ -1,4 +1,6 @@
-// Distance cartogram: editor runtime (chart, viewer controls, setting sidebar).
+// Distance cartogram: the chart and its viewer controls, shared by the editor
+// (index.html) and the public page (share.html), plus the editor's sidebar,
+// project save/load and export.
 (async function () {
   'use strict';
 
@@ -12,10 +14,18 @@
   const TOOL_CONFIG = {
     appName: 'distance-cartogram',
     title: 'Distance Cartogram',
-    gaId: 'G-7NYMBRBRWZ', // sent by the shared auth client; the tool does not call gtag itself
+    gaId: 'G-7NYMBRBRWZ', // the editor's page views are sent by the shared auth client; share.html sends its own
     exportName: 'distance-cartogram',
     shareTable: 'distance_cartogram_shares',
+    publishFunction: 'publish-distance-cartogram-share',
+    publicShareOrigin: 'https://distance-cartogram.dataviz.jp',
   };
+  const toolTitle = () => t('距離カルトグラム', TOOL_CONFIG.title);
+
+  // The editor has the setting sidebar; the public page does not.
+  const EDITOR = !!document.getElementById('dvz-sidebar');
+  const shareShell = EDITOR ? null : window.DVZShareShell;
+  const shareUi = shareShell ? shareShell.createUi({ lang, contentDisplay: 'block' }) : null;
 
   // Chart colours. Labels follow the shared rule: dark text over a white halo.
   const INK = '#111827', HALO = '#ffffff', MUTED = '#6b7280', RING = '#d1d5db', LAND = '#f3f4f6';
@@ -34,6 +44,7 @@
   }
 
   function showError(message) {
+    if (shareUi) { shareUi.showError(message); hideTooltip(); return; }
     $('dvz-loading').hidden = true;
     $('wrapper').setAttribute('hidden', ''); // SVG elements have no hidden property
     $('dvz-error').textContent = message;
@@ -41,11 +52,12 @@
     hideTooltip();
   }
   function clearError() {
+    if (shareUi) { shareUi.showContent(); $('wrapper').removeAttribute('hidden'); return; }
     $('dvz-error').hidden = true;
     $('wrapper').removeAttribute('hidden');
   }
 
-  const missing = [['DistanceCartogramCore', 'js/core.js'], ['DVZSettingsCompat', 'settings-compat.v1.js'], ['DVZSettingSidebar', 'dvz-setting-sidebar.v1.js'], ['d3', 'd3-dsv']]
+  const missing = [['DistanceCartogramCore', 'js/core.js'], ['DVZSettingsCompat', 'settings-compat.v1.js'], [EDITOR ? 'DVZSettingSidebar' : 'DVZShareShell', EDITOR ? 'dvz-setting-sidebar.v1.js' : 'dvz-share-shell.v1.js'], [EDITOR ? 'd3' : 'DVZSettingsCompat', 'd3-dsv']]
     .filter(([name]) => !window[name]);
   if (missing.length) {
     showError(t('必要なスクリプトを読み込めませんでした: ', 'Required scripts could not load: ') + missing.map((m) => m[1]).join(', '));
@@ -99,6 +111,8 @@
     positions: [],        // screen positions of the drawn destinations
   };
   let animationFrame = 0;
+  let markMapReady;
+  const mapReady = new Promise((resolve) => { markMapReady = resolve; }); // a project can arrive before the map
 
   const columnIndex = () => {
     const i = state.table.columns.findIndex((c) => c.name === state.settings.valueColumn);
@@ -626,8 +640,8 @@
     const next = { ...state.settings, ...mappingOf(table), valueColumn: table.columns.some((c) => c.name === state.settings.valueColumn) ? state.settings.valueColumn : table.columns[0].name };
     if (state.titleMode === 'auto') next.annotateTitle = name;
     if (state.sourceMode === 'auto') { next.annotateSource = info.source || ''; next.annotateSourceUrl = info.sourceUrl || ''; }
-    clearError();
     $('dvz-loading').hidden = true;
+    clearError(); // on the public page this shows the chart area, so the first draw can measure it
     applySettings(next);
     renderDataTab();
   }
@@ -758,31 +772,26 @@
 
   // ---- Start ---------------------------------------------------------------
 
-  window.DVZSettingSidebar.mount({
-    root: '#dvz-sidebar',
-    tabs: SIDEBAR_SPEC.map((tab) => ({ ...tab, render(panel) { panel.classList.add('sidebar-panel'); tab.render(panel); } })),
-    defaultTabId: 'tab-data',
-    labels: { select: t('タブを選択', 'Select a settings tab') },
-    tabListLabel: t('チャート設定', 'Chart settings'),
-  });
-  $('dvz-sidebar').setAttribute('aria-label', t('チャート設定', 'Chart settings'));
+  if (EDITOR) {
+    window.DVZSettingSidebar.mount({
+      root: '#dvz-sidebar',
+      tabs: SIDEBAR_SPEC.map((tab) => ({ ...tab, render(panel) { panel.classList.add('sidebar-panel'); tab.render(panel); } })),
+      defaultTabId: 'tab-data',
+      labels: { select: t('タブを選択', 'Select a settings tab') },
+      tabListLabel: t('チャート設定', 'Chart settings'),
+    });
+    $('dvz-sidebar').setAttribute('aria-label', t('チャート設定', 'Chart settings'));
+  }
   document.documentElement.lang = lang;
   $('dvz-loading').textContent = t('地図を読み込んでいます…', 'Loading the map…');
   buildControls();
-  initUpload();
-  if (window.DVZEditorShell) window.DVZEditorShell.mount({ appSelector: '.dvz-app' });
+  if (EDITOR) {
+    initUpload();
+    if (window.DVZEditorShell) window.DVZEditorShell.mount({ appSelector: '.dvz-app' });
+  }
 
   // Tool adapter: the one place other code reads and writes chart settings.
   window.DistanceCartogram = { TOOL_CONFIG, SIDEBAR_SPEC, SETTINGS_SPEC: C.SETTINGS_SPEC, getSettings, applySettings, render: draw };
-
-  try {
-    const fetchOk = async (url) => { const response = await fetch(url); if (!response.ok) throw new Error(url + ': ' + response.status); return response; };
-    state.shapes = C.prepareShapes(await fetchOk('data/japan.json').then((r) => r.json()));
-    $('dvz-loading').textContent = t('データを読み込んでいます…', 'Loading the data…');
-    await loadInitialData();
-  } catch (error) {
-    showError(error instanceof C.CoreError ? errorMessage(error) : t('地図またはデータを読み込めませんでした。', 'The map or the data could not be loaded.') + ' ' + (error.message || ''));
-  }
 
   // Redraw when the chart area changes size.
   let lastSize = '';
@@ -835,8 +844,9 @@
     }
   }
 
-  function onProjectLoad(projectData, meta) {
+  async function onProjectLoad(projectData, meta) {
     state.projectLoadStarted = true;
+    await mapReady;
     const m = meta || {};
     const group = m.isGroupProject === true; // a group project is saved as a new copy, never overwritten
     const id = m.id || (m.project && m.project.id) || null, name = m.name || (m.project && m.project.name) || null;
@@ -859,7 +869,7 @@
       const data = await h.loadProject(projectId); // returns the saved data and does not call onProjectLoad
       if (!data) { fail(t('プロジェクトが見つかりません。', 'The project was not found.')); return; }
       const context = typeof h.getProjectContext === 'function' ? (h.getProjectContext() || {}) : {};
-      onProjectLoad(data, { id: projectId, name: context.projectName || null, isGroupProject: context.sourceType === 'group-project' });
+      await onProjectLoad(data, { id: projectId, name: context.projectName || null, isGroupProject: context.sourceType === 'group-project' });
     } catch (error) {
       console.error('[distance-cartogram] project route restore failed', error);
       fail(t('プロジェクトを読み込めませんでした。', 'The project could not be loaded.'));
@@ -943,7 +953,80 @@
 
   Object.assign(window.DistanceCartogram, { getChartData, loadChartData });
 
-  // ---- Shared tool header: sample data, load, save ---------------------------
+  // ---- Public page (share.html) ----------------------------------------------
+
+  // Read-only access to the public share rows. The key is the publishable one.
+  const SUPABASE_URL = 'https://vebhoeiltxspsurqoxvl.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_sAjwbAhC0jnIRjNa34QuTA_CcksMYQG';
+  const sharePageUrl = (shareId) => `${TOOL_CONFIG.publicShareOrigin}/share.html?id=${encodeURIComponent(shareId)}`;
+
+  async function loadShare() {
+    const embed = params.get('embed') === '1';
+    shareShell.initEmbedMode(embed);
+    if ($('dvz-cta-link')) $('dvz-cta-link').textContent = t('自分も距離カルトグラムを作る', 'Make your own distance cartogram');
+    if ($('dvz-tool-link')) $('dvz-tool-link').textContent = toolTitle();
+    if (embed) {
+      for (const a of document.querySelectorAll('.dvz-cta a, .dvz-site-links a')) { a.target = '_blank'; a.rel = 'noopener'; }
+    } else if (typeof window.gtag !== 'function') { // page views of embeds are not counted
+      const script = el('script', { async: '', src: `https://www.googletagmanager.com/gtag/js?id=${TOOL_CONFIG.gaId}` });
+      document.head.append(script);
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = function gtag() { window.dataLayer.push(arguments); };
+      window.gtag('js', new Date());
+      window.gtag('config', TOOL_CONFIG.gaId);
+    }
+    const shareId = (params.get('id') || '').trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(shareId)) {
+      showError(shareId ? t('URLが正しくありません。', 'This link is not valid.') : t('シェアのIDがありません。', 'This link has no share ID.'));
+      return;
+    }
+    shareUi.showLoading(t('読み込み中...', 'Loading...'));
+    try {
+      const fetchShare = shareShell.createShareDataFetcher({ supabaseUrl: SUPABASE_URL, supabaseAnonKey: SUPABASE_ANON_KEY, shareTable: TOOL_CONFIG.shareTable, logPrefix: '[distance-cartogram share]' });
+      const share = await fetchShare(shareId);
+      if (!share) throw new Error(t('シェアされたチャートが見つかりません。', 'The shared chart was not found.'));
+      let config = shareShell.normalizeSharedConfig(share.chart_config);
+      if (config && config.chartData && typeof config.chartData === 'object') config = config.chartData;
+      if (config && config.chartType && config.chartType !== C.SETTINGS_SPEC.chartType) throw new Error(t('このページでは表示できないチャートです。', 'This page cannot show this chart.'));
+      loadChartData(config, share.title || '');
+      if (!state.settings.annotateTitle.trim() && share.title) applySettings({ ...state.settings, annotateTitle: share.title });
+      const title = state.settings.annotateTitle || toolTitle(), description = state.settings.annotateSource || toolTitle();
+      document.title = `${title} | ${toolTitle()}`;
+      const meta = (selector, value) => { const node = document.querySelector(selector); if (node) node.setAttribute('content', value); };
+      meta('meta[property="og:title"]', title);
+      meta('meta[name="twitter:title"]', title);
+      meta('meta[name="description"]', description);
+      meta('meta[property="og:description"]', description);
+    } catch (error) {
+      console.error('[distance-cartogram share] failed', error);
+      showError(failureMessage(error) || t('読み込みに失敗しました。', 'The chart could not be loaded.'));
+    }
+  }
+
+  // Editor: publishes the saved project through the shared client (window.DVZSharePublish).
+  async function publishShare({ projectId, title } = {}) {
+    const savedId = String(projectId || state.projectId || '').trim();
+    if (!savedId) throw new Error(t('シェアする前にプロジェクトを保存してください', 'Save the project before sharing.'));
+    const client = window.DVZSharePublish;
+    if (!client || typeof client.publish !== 'function') {
+      throw new Error(t('シェアの機能を読み込めませんでした。通信環境を確認し、ページを読み込み直してから、もう一度シェアしてください。', 'The share feature could not be loaded. Check your connection, reload the page, then share again.'));
+    }
+    toast(t('シェアを作成中です', 'Creating the share'), 'info', 5000);
+    const shareTitle = title || state.settings.annotateTitle || state.projectName || toolTitle();
+    const result = await client.publish({ functionName: TOOL_CONFIG.publishFunction, projectId: savedId, fallbackTitle: shareTitle, lang });
+    const shareId = result && (result.shareId || result.id);
+    if (!shareId) throw new Error('No share ID returned');
+    const attr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const frameTitle = attr(shareTitle.trim() ? `${shareTitle.trim()} - ${toolTitle()}` : toolTitle());
+    const style = 'display:block;width:100%;max-width:100%;height:auto;aspect-ratio:16/10;border:0;margin:0 auto;padding:0;overflow:hidden;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)';
+    return {
+      shareId,
+      shareUrl: sharePageUrl(shareId),
+      iframeCode: `<iframe title="${frameTitle}" src="${sharePageUrl(shareId)}&embed=1" frameborder="0" scrolling="auto" allow="fullscreen; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" loading="lazy" allowfullscreen="true" style="${style}"></iframe>`,
+    };
+  }
+
+  // ---- Shared tool header: sample data, load, save, share ---------------------
 
   customElements.whenDefined('dataviz-tool-header').then(() => {
     const h = header();
@@ -964,6 +1047,7 @@
             },
             align: 'right',
           },
+          { label: t('シェア', 'Share'), action: () => h.shareProject && h.shareProject(), align: 'right' },
         ],
       });
     };
@@ -981,8 +1065,25 @@
       },
       onProjectDelete: () => { state.projectId = null; state.projectName = null; },
     });
+    if (h.setShareConfig) h.setShareConfig({
+      getSavePayload: () => buildSavePayload(),
+      getShareTitle: () => state.settings.annotateTitle || state.projectName || toolTitle(),
+      publishShare,
+    });
     if (h.setSampleConfig) h.setSampleConfig({ toolId: TOOL_CONFIG.appName, onSampleSelect });
     const projectId = params.get('projectId');
     if (projectId) restoreProjectFromRoute(h, projectId);
   });
+
+  // ---- Start: the map, then the data -----------------------------------------
+
+  try {
+    const fetchOk = async (url) => { const response = await fetch(url); if (!response.ok) throw new Error(url + ': ' + response.status); return response; };
+    state.shapes = C.prepareShapes(await fetchOk('data/japan.json').then((r) => r.json()));
+    markMapReady();
+    $('dvz-loading').textContent = t('データを読み込んでいます…', 'Loading the data…');
+    if (EDITOR) await loadInitialData(); else await loadShare();
+  } catch (error) {
+    showError(error instanceof C.CoreError ? errorMessage(error) : t('地図またはデータを読み込めませんでした。', 'The map or the data could not be loaded.') + ' ' + (error.message || ''));
+  }
 })();
