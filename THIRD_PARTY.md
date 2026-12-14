@@ -5,4 +5,6 @@
 - `css/dvz-common.css`: copied from `_app_dataviz/weighted-directed-flow-map/css/dvz-common.css` in this workspace (first-party).
 - Shared libraries are loaded from `https://id.data-viz-lectures.com/lib/` (first-party) and are not copied into this repository.
 
+- d3-dsv 3.0.1 (ISC License, Mike Bostock), loaded from jsDelivr for CSV/TSV parsing; not copied into this repository. https://github.com/d3/d3-dsv
+
 No third-party JavaScript library is bundled. Details and conversion steps: `data/provenance/README.md`.

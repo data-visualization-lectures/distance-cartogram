@@ -45,7 +45,7 @@
     $('wrapper').removeAttribute('hidden');
   }
 
-  const missing = [['DistanceCartogramCore', 'js/core.js'], ['DVZSettingsCompat', 'settings-compat.v1.js'], ['DVZSettingSidebar', 'dvz-setting-sidebar.v1.js']]
+  const missing = [['DistanceCartogramCore', 'js/core.js'], ['DVZSettingsCompat', 'settings-compat.v1.js'], ['DVZSettingSidebar', 'dvz-setting-sidebar.v1.js'], ['d3', 'd3-dsv']]
     .filter(([name]) => !window[name]);
   if (missing.length) {
     showError(t('必要なスクリプトを読み込めませんでした: ', 'Required scripts could not load: ') + missing.map((m) => m[1]).join(', '));
@@ -86,7 +86,10 @@
     table: null,          // { columns, od, matrix }
     rows: [],             // raw rows as loaded (header first)
     datasetName: '',
+    sourceType: 'sample', // sample | upload | url
     titleMode: 'auto',    // auto: the title follows the dataset name
+    sourceMode: 'auto',   // auto: the source follows the sample's metadata
+    projectLoadStarted: false,
     settings: window.DVZSettingsCompat.normalize({}, C.SETTINGS_SPEC).settings,
     result: null,         // output of C.compute
     progress: 1,          // 0 = original map, 1 = warped
@@ -386,6 +389,15 @@
     setOptions($('control-origin'), origins.map((c) => [String(c), prefName(C.PREFECTURES[c - 1])]), String(originCode()));
     setOptions($('control-column'), state.table.columns.map((c) => [c.name, columnLabel(c)]), currentColumn().name);
     $('control-column-wrap').hidden = state.table.columns.length < 2;
+    if ($('mapping-columns')) {
+      const table = state.table, headers = table.headers.map((h, i) => [String(i), h || t(`${i + 1}列目`, `Column ${i + 1}`)]);
+      $('mapping-columns').hidden = table.matrix;
+      $('mapping-matrix-note').hidden = !table.matrix;
+      if (!table.matrix) {
+        setOptions($('setting-originColumn'), headers, String(table.originIndex));
+        setOptions($('setting-destinationColumn'), headers, String(table.destinationIndex));
+      }
+    }
     for (const button of document.querySelectorAll('#dvz-controls [data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === s.view));
 
     const set = (id, value) => { const node = $(id); if (node && document.activeElement !== node) node.value = value; };
@@ -423,6 +435,14 @@
     {
       id: 'tab-data', label: t('データ', 'Data'),
       render(panel) {
+        const upload = section();
+        upload.classList.add('common-tab-section');
+        const dropzone = el('div', { id: 'dvz-dropzone', class: 'dropzone', role: 'button', tabindex: '0' });
+        dropzone.innerHTML = '<svg class="dropzone-icon" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 8.25 12 3.75m0 0L7.5 8.25M12 3.75V15"></path></svg>';
+        dropzone.append(el('span', { class: 'dropzone-primary' }, t('CSV / TSV をドロップ', 'Drop a CSV or TSV file')), el('span', { class: 'dropzone-secondary' }, t('またはクリックして選択', 'or click to choose')));
+        upload.append(dropzone, el('input', { id: 'dvz-file-input', type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/tab-separated-values', hidden: '' }),
+          el('p', { class: 'panel-note' }, t('「起点, 行き先, 値…」の縦長の表か、都道府県を縦横に並べた行列の表。都道府県は名前でもコード（13、130001）でも書けます。', 'A long table (origin, destination, values…) or a matrix with prefectures on both axes. Prefectures can be names or codes (13, 130001).')));
+        panel.append(upload);
         const loaded = section(t('読込済みデータ', 'Loaded data'));
         loaded.classList.add('common-tab-section');
         loaded.append(el('div', { id: 'data-summary', class: 'summary-list' }));
@@ -436,6 +456,18 @@
     {
       id: 'tab-mapping', label: t('マッピング', 'Mapping'),
       render(panel) {
+        const columns = section(t('列の割り当て', 'Columns'));
+        const pick = (key, labelText) => {
+          const select = el('select', { id: 'setting-' + key });
+          select.addEventListener('change', () => remap(key, +select.value));
+          return [el('label', { for: select.id, class: 'panel-label panel-label--spaced' }, labelText), select];
+        };
+        const fields = el('div', { id: 'mapping-columns' });
+        fields.append(...pick('originColumn', t('起点の列', 'Origin column')), ...pick('destinationColumn', t('行き先の列', 'Destination column')),
+          el('p', { class: 'panel-note' }, t('残りの列が値になります。どの値を使うかは、地図の下の「値」で選びます。', 'The remaining columns are values. Choose which one to use with "Value" below the map.')));
+        columns.append(fields, el('p', { id: 'mapping-matrix-note', class: 'panel-note', hidden: '' },
+          t('行列の表です。行が起点、列が行き先です。', 'This is a matrix table. Rows are origins and columns are destinations.')));
+        panel.append(columns);
         const s = section(t('単位', 'Unit'));
         const input = el('input', { id: 'setting-unit', type: 'text', placeholder: t('なし', 'None') });
         input.addEventListener('input', () => applySettings({ ...state.settings, units: { ...state.settings.units, [currentColumn().name]: input.value } }));
@@ -466,8 +498,8 @@
         const title = textField('annotateTitle', t('タイトル', 'Title'), 'text', (value) => { state.titleMode = 'custom'; applySettings({ ...state.settings, annotateTitle: value }); });
         title[0].classList.remove('panel-label--spaced');
         s.append(...title,
-          ...textField('annotateSource', t('出典', 'Source'), 'text', (value) => applySettings({ ...state.settings, annotateSource: value })),
-          ...textField('annotateSourceUrl', t('出典URL', 'Source URL'), 'url', (value) => applySettings({ ...state.settings, annotateSourceUrl: value })));
+          ...textField('annotateSource', t('出典', 'Source'), 'text', (value) => { state.sourceMode = 'custom'; applySettings({ ...state.settings, annotateSource: value }); }),
+          ...textField('annotateSourceUrl', t('出典URL', 'Source URL'), 'url', (value) => { state.sourceMode = 'custom'; applySettings({ ...state.settings, annotateSourceUrl: value }); }));
         panel.append(s);
       },
     },
@@ -514,7 +546,7 @@
     const summary = $('data-summary'), preview = $('data-preview');
     if (!summary || !state.table) return;
     const line = el('div', { class: 'data-source-line' });
-    line.append(el('span', { class: 'data-source-badge', 'data-source-type': 'sample' }, t('サンプル', 'Sample')), el('span', { class: 'data-source-name' }, state.datasetName));
+    line.append(el('span', { class: 'data-source-badge', 'data-source-type': state.sourceType === 'sample' ? 'sample' : 'upload' }, { sample: t('サンプル', 'Sample'), upload: t('アップロード', 'Upload'), url: 'URL' }[state.sourceType]), el('span', { class: 'data-source-name' }, state.datasetName));
     const pairs = [...state.table.od.values()].reduce((sum, m) => sum + m.size, 0);
     summary.replaceChildren(line,
       el('p', { class: 'data-meta-summary' }, t(`${state.rows.length - 1}行 · 起点 ${state.table.od.size} · 起点と行き先の組 ${pairs}`, `${state.rows.length - 1} rows · ${state.table.od.size} origins · ${pairs} origin-destination pairs`)),
@@ -530,16 +562,164 @@
 
   // ---- Data ----------------------------------------------------------------
 
-  function loadRows(rows, name) {
-    const table = C.parseTable(rows);
+  const header = () => document.querySelector('dataviz-tool-header');
+  function toast(message, type, duration) {
+    const h = header();
+    if (h && typeof h.showMessage === 'function') h.showMessage(message, type || 'success', duration);
+  }
+  const failureMessage = (error) => (error instanceof C.CoreError ? errorMessage(error) : (error && error.message) || String(error));
+
+  // Text of a CSV or TSV file -> rows of cells. Parsing is d3-dsv's.
+  function parseText(text, name) {
+    const source = String(text || '');
+    const firstLine = source.split(/\r?\n/, 1)[0] || '';
+    const tabs = /\.tsv$/i.test(name || '') || (firstLine.includes('\t') && !firstLine.includes(','));
+    return C.cleanRows(tabs ? window.d3.tsvParseRows(source) : window.d3.csvParseRows(source));
+  }
+
+  // Replaces the dataset. Throws (and keeps the current one) when the table cannot be read.
+  // meta: { sourceType, source, sourceUrl }
+  function loadRows(rows, name, meta) {
+    const info = meta || {};
+    const indexOf = (headerName) => (headerName == null ? -1 : rows[0] ? rows[0].indexOf(headerName) : -1);
+    const table = C.parseTable(rows, { originIndex: indexOf(state.settings.originColumn), destinationIndex: indexOf(state.settings.destinationColumn) });
     state.table = table;
     state.rows = rows;
     state.datasetName = name;
+    state.sourceType = info.sourceType || 'sample';
     state.selected = null;
-    const next = { ...state.settings, valueColumn: table.columns.some((c) => c.name === state.settings.valueColumn) ? state.settings.valueColumn : table.columns[0].name };
+    const next = { ...state.settings, ...mappingOf(table), valueColumn: table.columns.some((c) => c.name === state.settings.valueColumn) ? state.settings.valueColumn : table.columns[0].name };
     if (state.titleMode === 'auto') next.annotateTitle = name;
+    if (state.sourceMode === 'auto') { next.annotateSource = info.source || ''; next.annotateSourceUrl = info.sourceUrl || ''; }
+    clearError();
+    $('dvz-loading').hidden = true;
     applySettings(next);
     renderDataTab();
+  }
+  const mappingOf = (table) => ({
+    originColumn: table.matrix ? null : table.headers[table.originIndex],
+    destinationColumn: table.matrix ? null : table.headers[table.destinationIndex],
+  });
+
+  // Mapping tab: a new origin or destination column. Picking the other one's column swaps them.
+  function remap(key, index) {
+    const table = state.table;
+    let originIndex = table.originIndex, destinationIndex = table.destinationIndex;
+    if (key === 'originColumn') { if (index === destinationIndex) destinationIndex = originIndex; originIndex = index; }
+    else { if (index === originIndex) originIndex = destinationIndex; destinationIndex = index; }
+    try {
+      const next = C.parseTable(state.rows, { originIndex, destinationIndex });
+      state.table = next;
+      state.selected = null;
+      applySettings({ ...state.settings, ...mappingOf(next) });
+    } catch (error) {
+      toast(failureMessage(error), 'error', 6000);
+      syncControls();
+    }
+  }
+
+  function initUpload() {
+    const dropzone = $('dvz-dropzone'), input = $('dvz-file-input');
+    if (!dropzone || !input) return;
+    const read = (file) => {
+      toast(t('ファイルを読み込み中です', 'Loading the file'), 'info', 5000);
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          loadRows(parseText(reader.result, file.name), file.name.replace(/\.[^.]+$/, ''), { sourceType: 'upload' });
+          toast(t('ファイルを読み込みました', 'File loaded'), 'success');
+        } catch (error) { toast(failureMessage(error), 'error', 8000); }
+      };
+      reader.onerror = () => toast(t('ファイルを読み込めませんでした', 'The file could not be read'), 'error', 6000);
+      reader.readAsText(file);
+    };
+    dropzone.addEventListener('click', () => input.click());
+    dropzone.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); input.click(); } });
+    input.addEventListener('change', () => { if (input.files[0]) read(input.files[0]); input.value = ''; });
+    dropzone.addEventListener('dragover', (event) => { event.preventDefault(); dropzone.classList.add('is-dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+    dropzone.addEventListener('drop', (event) => {
+      event.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      if (event.dataTransfer.files[0]) read(event.dataTransfer.files[0]);
+    });
+  }
+
+  // ---- Samples: ?projectId= > ?data_url= > catalog.json > local copy --------
+
+  const params = new URLSearchParams(location.search);
+  const hasProjectRoute = () => !!params.get('projectId');
+  // Background loads must not replace a project that is being restored.
+  const shouldSkipAutoLoad = () => hasProjectRoute() || state.projectLoadStarted;
+  const sampleLocale = () => {
+    const resolved = window.DatavizLocale && window.DatavizLocale.resolve ? window.DatavizLocale.resolve() : (typeof window.dvzResolveLocale === 'function' ? window.dvzResolveLocale() : null);
+    return resolved === 'en' ? 'en' : 'ja';
+  };
+  const pickLocale = (record, jaKey, enKey) => {
+    const ja = record && record[jaKey], english = record && record[enKey];
+    return sampleLocale() === 'en' ? (english || ja || '') : (ja || english || '');
+  };
+  // The copy kept in this repository, for when the catalog has no entry or cannot be reached.
+  const LOCAL_SAMPLE = {
+    fileUrl: 'data/sample.csv',
+    name: '都道府県間の所要時間（2005年）',
+    nameEn: 'Travel time between prefectures (2005)',
+    source: '国土交通省「第4回（2005年）全国幹線旅客純流動調査」を加工して作成',
+    sourceEn: 'Ministry of Land, Infrastructure, Transport and Tourism, 4th Inter-Regional Travel Survey (2005), processed',
+    sourceUrl: 'https://www.mlit.go.jp/sogoseisaku/soukou/sogoseisaku_soukou_fr_000018.html',
+  };
+
+  async function loadFromUrl(url, name, meta, options) {
+    const background = !!(options && options.background);
+    if (background && shouldSkipAutoLoad()) return false;
+    if (!background) toast(t('サンプルデータを読み込み中です', 'Loading the sample data'), 'info', 5000);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${response.status} ${url}`);
+    const text = await response.text();
+    if (background && shouldSkipAutoLoad()) return false;
+    const fallbackName = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '').replace(/\.[^.]+$/, '');
+    loadRows(parseText(text, url.split(/[?#]/)[0]), name || fallbackName, meta);
+    return true;
+  }
+  const loadLocalSample = () => loadFromUrl(LOCAL_SAMPLE.fileUrl, pickLocale(LOCAL_SAMPLE, 'name', 'nameEn'),
+    { sourceType: 'sample', source: pickLocale(LOCAL_SAMPLE, 'source', 'sourceEn'), sourceUrl: LOCAL_SAMPLE.sourceUrl }, { background: true });
+
+  async function loadFromCatalog() {
+    if (shouldSkipAutoLoad()) return false;
+    const response = await fetch((window.datavizAuthUrl || 'https://app.dataviz.jp') + '/catalog.json');
+    if (!response.ok) return false;
+    const catalog = await response.json();
+    const entry = (catalog.entries || []).find((e) => (e.compatibleTools || []).includes(TOOL_CONFIG.appName) && (e.format || 'csv') === 'csv');
+    const url = entry && pickLocale(entry, 'fileUrl', 'fileUrlEn');
+    if (!url) return false;
+    return loadFromUrl(url, pickLocale(entry, 'name', 'nameEn'),
+      { sourceType: 'sample', source: pickLocale(entry, 'source', 'sourceEn'), sourceUrl: entry.sourceUrl || '' }, { background: true });
+  }
+
+  // First data on screen. A failed step falls through to the next one.
+  async function loadInitialData() {
+    if (hasProjectRoute()) {
+      $('dvz-loading').hidden = true;
+      showError(t('保存したプロジェクトの読込は、まだ使えません。', 'Loading a saved project is not available yet.'));
+      return;
+    }
+    const dataUrl = params.get('data_url');
+    if (dataUrl) {
+      try { if (await loadFromUrl(dataUrl, null, { sourceType: 'url' }, { background: true })) return; }
+      catch (error) { toast(t('指定されたデータを読み込めませんでした。サンプルを表示します。', 'The requested data could not be loaded. Showing the sample instead.') + ' ' + failureMessage(error), 'error', 8000); }
+    } else {
+      try { if (await loadFromCatalog()) return; } catch (error) { console.warn('[distance-cartogram] catalog sample failed:', error); }
+    }
+    if (shouldSkipAutoLoad()) return;
+    await loadLocalSample();
+  }
+
+  // "Sample data" in the tool header.
+  function onSampleSelect(detail) {
+    if (!detail || !detail.url) return;
+    loadFromUrl(detail.url, detail.name, { sourceType: 'sample', source: pickLocale(detail, 'source', 'sourceEn'), sourceUrl: detail.sourceUrl || '' })
+      .then(() => toast(t('サンプルデータを読み込みました', 'Sample data loaded'), 'success'))
+      .catch((error) => toast(failureMessage(error), 'error', 8000));
   }
 
   // ---- Start ---------------------------------------------------------------
@@ -555,6 +735,7 @@
   document.documentElement.lang = lang;
   $('dvz-loading').textContent = t('地図を読み込んでいます…', 'Loading the map…');
   buildControls();
+  initUpload();
   if (window.DVZEditorShell) window.DVZEditorShell.mount({ appSelector: '.dvz-app' });
 
   // Tool adapter: the one place other code reads and writes chart settings.
@@ -562,13 +743,9 @@
 
   try {
     const fetchOk = async (url) => { const response = await fetch(url); if (!response.ok) throw new Error(url + ': ' + response.status); return response; };
-    const [japan, sample] = await Promise.all([
-      fetchOk('data/japan.json').then((r) => r.json()),
-      fetchOk('data/sample.csv').then((r) => r.text()),
-    ]);
-    state.shapes = C.prepareShapes(japan);
-    $('dvz-loading').hidden = true;
-    loadRows(C.parseDelimited(sample), t('都道府県間の所要時間（2005年）', 'Travel time between prefectures (2005)'));
+    state.shapes = C.prepareShapes(await fetchOk('data/japan.json').then((r) => r.json()));
+    $('dvz-loading').textContent = t('データを読み込んでいます…', 'Loading the data…');
+    await loadInitialData();
   } catch (error) {
     showError(error instanceof C.CoreError ? errorMessage(error) : t('地図またはデータを読み込めませんでした。', 'The map or the data could not be loaded.') + ' ' + (error.message || ''));
   }
@@ -584,5 +761,6 @@
   customElements.whenDefined('dataviz-tool-header').then(() => {
     const header = document.querySelector('dataviz-tool-header');
     if (header && header.setConfig) header.setConfig({ logo: { type: 'text', text: t('距離カルトグラム', 'Distance Cartogram') }, buttons: [] });
+    if (header && header.setSampleConfig) header.setSampleConfig({ toolId: TOOL_CONFIG.appName, onSampleSelect });
   });
 })();

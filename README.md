@@ -7,7 +7,7 @@
 - `appName` / `chartType`：`distance-cartogram`、scope：`viz`
 - 公開先（予定）：https://distance-cartogram.dataviz.jp/ （未公開。ホスティングとDNSは未設定）
 - 地図の範囲：日本（47都道府県）。保存形式では `meta.mapScope: "japan"` として記録する予定
-- 静的HTML。ビルド不要。外部ライブラリは同梱していません
+- 静的HTML。ビルド不要。CSV / TSV の読み取りは d3-dsv 3.0.1（jsDelivr から読み込み）。ほかの外部ライブラリはありません
 - 共通ライブラリ（認証ヘッダー、ツールヘッダー、設定サイドバー、エディタシェル、設定の互換処理、ロケール）は `https://id.data-viz-lectures.com/lib/*.v1.*` から読み込みます
 
 ## 現在の状態
@@ -19,7 +19,8 @@
 | 変形の計算、都道府県の照合、表の読み取り（`js/core.js`） | 実装済み、テストあり |
 | 地図の描画、起点・表示・値の列の切り替え（`#dvz-controls`） | 実装済み |
 | 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
-| データのアップロード、`data_url`、catalog のサンプル | 未実装（いまは `data/sample.csv` を読む） |
+| データのアップロード（CSV / TSV）、起点・行き先の列の割り当て | 実装済み |
+| `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。catalog には未登録なので、いまは `data/sample.csv` に落ちる |
 | プロジェクトの保存・読込、`?projectId=` | 未実装 |
 | SVG / PNG / CSV / JSON の書き出し、凡例 | 未実装 |
 | 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 未実装 |
@@ -54,9 +55,16 @@ node --check js/app.js
 - `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
 - `data/sample.csv`：ローカル確認用のサンプル
 
+## データの読み込み順
+
+1. `?projectId=`（保存したプロジェクト。未実装で、指定すると案内を表示して何も読み込みません）
+2. `?data_url=`（読めないときはサンプルに切り替えます）
+3. `https://app.dataviz.jp/catalog.json` のうち `compatibleTools` に `distance-cartogram` があるエントリ
+4. `data/sample.csv`
+
 ## データ形式
 
-- 縦長：`起点, 行き先, 値…`。値の列は複数置けます
+- 縦長：`起点, 行き先, 値…`。値の列は複数置けます。起点と行き先の列は、都道府県が入っている列から自動で選び、マッピングタブで替えられます
 - 行列：1行目と1列目に都道府県、行が起点
 - 都道府県は、名前（東京、東京都、Tokyo）、JIS都道府県コード（13）、全国地方公共団体コード（130001、検査数字を省いた13000）のどれでも書けます
 - 見出しを「コスト（円）」と書くと、かっこの中を単位として読み取ります

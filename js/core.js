@@ -121,28 +121,15 @@
 
   // ---- Table parsing -------------------------------------------------------
 
-  // Splits comma or tab separated text into rows of trimmed cells. Handles quotes.
-  function parseDelimited(text) {
-    const source = String(text || '').replace(/^﻿/, '');
-    const firstLine = source.split(/\r?\n/, 1)[0] || '';
-    const delimiter = firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';
-    const rows = [];
-    let row = [], cell = '', quoted = false;
-    const endCell = () => { row.push(cell.trim()); cell = ''; };
-    const endRow = () => { endCell(); if (row.some((c) => c !== '')) rows.push(row); row = []; };
-    for (let i = 0; i < source.length; i++) {
-      const ch = source[i];
-      if (quoted) {
-        if (ch === '"' && source[i + 1] === '"') { cell += '"'; i++; }
-        else if (ch === '"') quoted = false;
-        else cell += ch;
-      } else if (ch === '"' && cell.trim() === '') { cell = ''; quoted = true; }
-      else if (ch === delimiter) endCell();
-      else if (ch === '\n') endRow();
-      else if (ch !== '\r') cell += ch;
+  // Rows from a CSV/TSV reader (arrays of cells): trims cells, drops the BOM and blank rows.
+  function cleanRows(rows) {
+    const out = [];
+    for (const cells of rows || []) {
+      const row = Array.from(cells, (c) => String(c == null ? '' : c).trim());
+      if (!out.length && row.length) row[0] = row[0].replace(/^\uFEFF/, '').trim();
+      if (row.some((c) => c !== '')) out.push(row);
     }
-    if (cell !== '' || row.length) endRow();
-    return rows;
+    return out;
   }
 
   function parseNumber(cell) {
@@ -159,9 +146,12 @@
   }
 
   // rows: array of string arrays, first row is the header.
-  // Long form: origin, destination, value...; matrix form: prefectures on both axes.
-  // Returns { columns: [{ name, unit }], od: Map(origin -> Map(destination -> number[])), matrix }.
-  function parseTable(rows) {
+  // Long form: an origin column, a destination column and one or more value
+  // columns (options.originIndex / destinationIndex, default 0 and 1).
+  // Matrix form: prefectures on both axes, rows are origins.
+  // Returns { columns: [{ name, unit, index }], od: Map(origin -> Map(destination -> number[])),
+  //           matrix, headers, originIndex, destinationIndex }.
+  function parseTable(rows, options) {
     if (!Array.isArray(rows) || rows.length < 2) throw new CoreError('too-few-rows');
     const head = rows[0];
     const od = new Map();
@@ -180,9 +170,10 @@
       od.get(o).set(d, values);
     };
     const matrix = head.length >= 3 && head.slice(1).every((c) => !resolvePrefecture(c).reason);
-    let columns;
+    let columns, originIndex = 0, destinationIndex = 1;
     if (matrix) {
-      columns = [{ name: '', unit: '' }];
+      columns = [{ name: '', unit: '', index: -1 }];
+      destinationIndex = -1;
       const destinations = head.slice(1).map(codeOf);
       for (const cells of rows.slice(1)) {
         const o = codeOf(cells[0]);
@@ -193,12 +184,30 @@
       }
     } else {
       if (head.length < 3) throw new CoreError('too-few-columns');
-      columns = head.slice(2).map(splitUnit);
-      for (const cells of rows.slice(1)) put(codeOf(cells[0]), codeOf(cells[1]), columns.map((_, j) => parseNumber(cells[2 + j])));
+      const valid = (i) => Number.isInteger(i) && i >= 0 && i < head.length;
+      const opt = options || {};
+      if (valid(opt.originIndex) && valid(opt.destinationIndex) && opt.originIndex !== opt.destinationIndex) {
+        originIndex = opt.originIndex; destinationIndex = opt.destinationIndex;
+      } else {
+        // No usable choice: take the first two columns whose cells are prefectures.
+        // A column of bare numbers up to 47 could be values, so it does not count.
+        const sample = rows.slice(1, 21);
+        const places = head.map((_, i) => i).filter((i) => sample.every((cells) => !resolvePrefecture(cells[i]).reason)
+          && !sample.every((cells) => /^\d{1,2}$/.test(String(cells[i]).trim())));
+        if (places.length >= 2) {
+          // A header that names the destination ("to", "行き先") puts that column second.
+          const toLike = (i) => /^(to|dest|destination)$|行き先|行先|到着|目的地|着地/i.test(String(head[i]).trim());
+          const swap = toLike(places[0]) && !toLike(places[1]);
+          originIndex = places[swap ? 1 : 0]; destinationIndex = places[swap ? 0 : 1];
+        }
+      }
+      columns = [];
+      head.forEach((h, i) => { if (i !== originIndex && i !== destinationIndex) columns.push({ ...splitUnit(h), index: i }); });
+      for (const cells of rows.slice(1)) put(codeOf(cells[originIndex]), codeOf(cells[destinationIndex]), columns.map((c) => parseNumber(cells[c.index])));
     }
     if (problems.length) throw new CoreError('unknown-prefecture', { problems });
     if (!od.size) throw new CoreError('no-values');
-    return { columns, od, matrix };
+    return { columns, od, matrix, headers: head.slice(), originIndex, destinationIndex };
   }
 
   // ---- Geometry ------------------------------------------------------------
@@ -351,7 +360,7 @@
 
   return {
     PREFECTURES, SETTINGS_SPEC, MAP_SCOPES, COLORS, CoreError,
-    checkDigit, resolvePrefecture, parseDelimited, parseNumber, splitUnit, parseTable,
+    checkDigit, resolvePrefecture, cleanRows, parseNumber, splitUnit, parseTable,
     project, densify, prepareShapes, scaleAt, compute, niceStep, formatNumber, colorFor,
   };
 });

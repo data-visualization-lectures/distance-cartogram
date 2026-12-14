@@ -43,9 +43,11 @@ test('codes that are not prefectures are rejected with a reason', () => {
   assert.equal(reason('江戸'), 'unknown-name');
 });
 
-test('delimited text: commas, tabs, quotes, BOM and blank lines', () => {
-  assert.deepEqual(C.parseDelimited('﻿a,b\r\n\r\n"x, y",2\n'), [['a', 'b'], ['x, y', '2']]);
-  assert.deepEqual(C.parseDelimited('a\tb\n1\t"say ""hi"""'), [['a', 'b'], ['1', 'say "hi"']]);
+// Test-only reader for simple comma separated text without quotes.
+const rowsOf = (text) => C.cleanRows(text.split(/\r?\n/).map((line) => line.split(',')));
+
+test('rows are cleaned: BOM, spaces and blank rows', () => {
+  assert.deepEqual(C.cleanRows([['\uFEFFa', ' b '], ['', ''], ['x', null]]), [['a', 'b'], ['x', '']]);
 });
 
 test('units are read from brackets in the header', () => {
@@ -55,16 +57,16 @@ test('units are read from brackets in the header', () => {
 });
 
 test('long table: several value columns, blanks and dashes are missing', () => {
-  const t = C.parseTable(C.parseDelimited('起点,行き先,鉄道（分）,航空（分）\n東京,大阪,150,-\n13,福岡,"1,200",\n東京,東京,1,1'));
+  const t = C.parseTable([['起点', '行き先', '鉄道（分）', '航空（分）'], ['東京', '大阪', '150', '-'], ['13', '福岡', '1,200', ''], ['東京', '東京', '1', '1']]);
   assert.equal(t.matrix, false);
-  assert.deepEqual(t.columns, [{ name: '鉄道', unit: '分' }, { name: '航空', unit: '分' }]);
+  assert.deepEqual(t.columns, [{ name: '鉄道', unit: '分', index: 2 }, { name: '航空', unit: '分', index: 3 }]);
   assert.deepEqual(t.od.get(13).get(27), [150, NaN]);
   assert.deepEqual(t.od.get(13).get(40), [1200, NaN]);
   assert.equal(t.od.get(13).has(13), false, 'origin to itself is dropped');
 });
 
 test('matrix table: rows are origins', () => {
-  const t = C.parseTable(C.parseDelimited(',東京,大阪,福岡\n東京,,150,300\n大阪,155,,170'));
+  const t = C.parseTable(rowsOf(',東京,大阪,福岡\n東京,,150,300\n大阪,155,,170'));
   assert.equal(t.matrix, true);
   assert.equal(t.columns.length, 1);
   assert.deepEqual(t.od.get(13).get(40), [300]);
@@ -73,7 +75,7 @@ test('matrix table: rows are origins', () => {
 });
 
 test('table errors carry a code', () => {
-  const codeOf = (text) => { try { C.parseTable(C.parseDelimited(text)); } catch (e) { return e.code; } };
+  const codeOf = (text) => { try { C.parseTable(rowsOf(text)); } catch (e) { return e.code; } };
   assert.equal(codeOf('起点,行き先,値'), 'too-few-rows');
   assert.equal(codeOf('起点,行き先\n東京,大阪'), 'too-few-columns');
   assert.equal(codeOf('起点,行き先,値\n東京,江戸,3'), 'unknown-prefecture');
@@ -98,7 +100,7 @@ test('map data: closed rings, main islands first', () => {
   assert.equal(shapes.filter((s) => s.border).length, japan.borders.length);
 });
 
-const table = C.parseTable(C.parseDelimited(sample));
+const table = C.parseTable(rowsOf(sample));
 const shapes = C.prepareShapes(japan);
 const run = (originCode, columnIndex, smoothingKm) => C.compute({ shapes, od: table.od, originCode, columnIndex, smoothingKm });
 
@@ -151,7 +153,7 @@ test('the view contains every main island and destination, before and after', ()
 });
 
 test('a column without positive values is an error', () => {
-  const t = C.parseTable(C.parseDelimited('起点,行き先,値\n東京,大阪,0\n東京,福岡,-3'));
+  const t = C.parseTable(rowsOf('起点,行き先,値\n東京,大阪,0\n東京,福岡,-3'));
   assert.throws(() => C.compute({ shapes, od: t.od, originCode: 13, columnIndex: 0, smoothingKm: 0 }), (e) => e.code === 'no-positive-values');
   assert.throws(() => C.compute({ shapes, od: t.od, originCode: 99, columnIndex: 0, smoothingKm: 0 }), (e) => e.code === 'unknown-origin');
 });
@@ -176,4 +178,17 @@ test('settings spec is version 1 with the planned fields', () => {
   assert.equal(C.SETTINGS_SPEC.chartType, 'distance-cartogram');
   assert.deepEqual(Object.keys(C.SETTINGS_SPEC.fields).sort(), ['annotateSource', 'annotateSourceUrl', 'annotateTitle', 'destinationColumn', 'origin', 'originColumn', 'showBorders', 'showDots', 'showGhost', 'showLabels', 'smoothingKm', 'units', 'valueColumn', 'view']);
   assert.deepEqual(C.MAP_SCOPES, ['japan']);
+});
+
+test('long table: origin and destination columns can be chosen', () => {
+  const rows = [['値（円）', '行き先', '起点'], ['150', '大阪', '東京'], ['300', '福岡', '東京']];
+  const t = C.parseTable(rows, { originIndex: 2, destinationIndex: 1 });
+  assert.deepEqual(t.columns, [{ name: '値', unit: '円', index: 0 }]);
+  assert.deepEqual(t.od.get(13).get(27), [150]);
+  assert.equal(t.originIndex, 2);
+  // Without a usable choice, the first two columns that hold prefectures are used.
+  const guessed = C.parseTable(rows);
+  assert.deepEqual([guessed.originIndex, guessed.destinationIndex], [2, 1]); // the header 行き先 marks the destination
+  assert.deepEqual(C.parseTable([['v', 'a', 'b'], ['9', '東京', '大阪']]).originIndex, 1);
+  assert.equal(C.parseTable([['起点', '行き先', '値'], ['東京', '大阪', '1']], { originIndex: 9, destinationIndex: 0 }).destinationIndex, 1);
 });
