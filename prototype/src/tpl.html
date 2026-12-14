@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1起点の距離変形地図</title>
+<meta name="claude:search" content="1つの起点からの所要時間などの値を、地図上の距離に置き換えて日本地図を歪める道具。スライダーで元の地図と変形後の地図を行き来でき、CSVを貼り替えて別のデータにできる。時間地図、距離カルトグラム、time-distance map とも呼ばれる表現。">
+<style>
+:root{color-scheme:light;--bg:#ffffff;--ink:#191919;--sub:#666666;--line:#c9c9c9;--land:#f1efea;--near:#257de0;--far:#e0443e;--mid:#9a9a9a}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])){color-scheme:dark;--bg:#191919;--ink:#efefef;--sub:#9c9c9c;--line:#4a4a4a;--land:#262626;--near:#338ced;--far:#ee5a52;--mid:#7a7a7a}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#191919;--ink:#efefef;--sub:#9c9c9c;--line:#4a4a4a;--land:#262626;--near:#338ced;--far:#ee5a52;--mid:#7a7a7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
+p{margin:0 0 8px}.sub{color:var(--sub);font-size:13px}
+button,select,input[type=text],textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer;min-height:36px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>1起点の距離変形地図</h1>
+<p class="sub">起点からの値（所要時間など）が、そのまま地図上の距離になるように地図を歪めます。方角は元の地図のままです。</p>
+
+<style>
+#stage{position:relative;margin-top:12px}
+#map{display:block;width:100%;touch-action:manipulation}
+#tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:13px;line-height:1.5;max-width:220px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+#tip b{font-size:14px}
+.note{font-size:12px;color:var(--sub);margin-top:4px}
+</style>
+<div id="stage"><svg id="map" role="img" aria-label="距離変形地図"></svg><div id="tip"></div></div>
+<p class="note" id="sampleNote">サンプル値：選んだ起点から各都道府県への所要時間。国土交通省「第4回（2005年）全国幹線旅客純流動調査」の都道府県間OD別所要時間より。地点は県庁所在地、北海道は道央の値。同じ大都市圏の中どうし（東京と埼玉・千葉・神奈川など）は調査の対象外で、値がありません。</p>
+
+<style>
+.row{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
+.seekwrap{flex:1;min-width:200px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--sub)}
+.seek{-webkit-appearance:none;appearance:none;background:transparent;height:28px;margin:0;cursor:ew-resize;flex:1;min-width:0}
+.seek::-webkit-slider-runnable-track{height:2px;background:var(--line);border-radius:1px}
+.seek::-moz-range-track{height:2px;background:var(--line);border-radius:1px}
+.seek::-moz-range-progress{background:transparent}
+.seek::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-9px;border:3px solid var(--bg);border-radius:50%;background:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}
+.seek::-moz-range-thumb{width:14px;height:14px;border:3px solid var(--bg);border-radius:50%;background:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:7em;min-height:40px;padding:6px 16px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+</style>
+<div class="row">
+  <label class="sub" style="font-size:13px;display:inline-flex;gap:6px;align-items:center">起点 <select id="origin" aria-label="起点"></select></label>
+  <button id="mk" type="button" style="visibility:hidden"></button>
+</div>
+<div id="err2" role="alert" style="color:var(--far);font-size:13px"></div>
+<div class="row">
+  <div class="seg" role="group" aria-label="地図の切り替え"><button id="v0" type="button" aria-pressed="true">元の地図</button><button id="v1" type="button" aria-pressed="false">変形後</button></div>
+</div>
+<div class="row">
+  <div class="seekwrap"><span>厳密</span><input id="h" class="seek" type="range" min="0" max="500" step="5" value="0" aria-label="補間のなめらかさ"><span>なめらか</span></div>
+  <span class="sub" style="font-size:13px;min-width:4.5em;text-align:right" id="hval"></span>
+</div>
+<p class="note" id="fitNote"></p>
+<div class="legend">
+  <span><i style="background:var(--near)"></i>平均より速く着く（近づく）</span>
+  <span><i style="background:var(--far)"></i>平均より遅い（遠のく）</span>
+  <label class="chk"><input id="dots" type="checkbox" checked>地点の丸</label>
+  <label class="chk"><input id="names" type="checkbox" checked>地名</label>
+  <label class="chk"><input id="pref" type="checkbox" checked>都道府県の境界</label>
+  <label class="chk"><input id="ghost" type="checkbox" checked>元の海岸線を重ねる</label>
+</div>
+<p class="note" id="scaleNote"></p>
+<p class="note">地図の出典：地球地図日本（国土地理院）を jpn-atlas 経由で加工して使用。</p>
+
+<style>
+.tblwrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--sub);font-weight:500}
+</style>
+<h2>数値で見る</h2>
+<div class="tblwrap"><table id="tbl"></table></div>
+
+<style>
+textarea{width:100%;height:180px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto}
+.form{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.form label{font-size:13px;display:inline-flex;gap:6px;align-items:center}
+#unit{width:5em}
+#err{color:var(--far);font-size:13px;min-height:1.2em}
+#svgout{height:100px;display:none;margin-top:8px}
+</style>
+<h2>データを差し替える</h2>
+<p class="sub">地点は47都道府県で固定です（位置は県庁所在地）。値の表だけを貼り替えます。1行目は見出しで、列は「起点, 行き先, 値…」。値の列は複数置けます。見出しを「コスト（円）」のように書くと、かっこの中を単位として使います。単位は下の欄で書き換えられます。1行目と1列目に都道府県を並べた行列の形（行が起点）でも読み込めます。</p>
+<p class="sub">都道府県は次のどれで書いてもかまいません。</p>
+<ul class="sub" style="margin:0 0 8px;padding-left:1.4em">
+<li>名前（東京、東京都）</li>
+<li>JISの都道府県コード（13）</li>
+<li>全国地方公共団体コード（130001。検査数字を省いた 13000 も可）</li>
+</ul>
+<textarea id="od" spellcheck="false" aria-label="値のCSV"></textarea>
+<div class="form">
+  <button id="apply" type="button">反映する</button>
+  <label>値の列 <select id="col"></select></label>
+  <label>単位 <input id="unit" type="text" value="" placeholder="なし" aria-label="単位"></label>
+</div>
+<div id="err" role="alert"></div>
+<p class="note">コードの出典：<a href="https://www.soumu.go.jp/denshijiti/code.html" style="color:inherit">総務省「全国地方公共団体コード」</a></p>
+<h2>書き出す</h2>
+<div class="form"><button id="copy" type="button">いまの図をSVGとしてコピー</button><span class="sub" id="copyMsg"></span></div>
+<textarea id="svgout" readonly aria-label="SVGコード"></textarea>
+</main>
+
+<script>
+const JAPAN=/*JAPAN*/;
+const PREF=[["北海道",43.064,141.347],["青森県",40.824,140.740],["岩手県",39.704,141.153],["宮城県",38.269,140.872],["秋田県",39.719,140.102],["山形県",38.240,140.364],["福島県",37.750,140.468],["茨城県",36.342,140.447],["栃木県",36.566,139.884],["群馬県",36.391,139.061],["埼玉県",35.857,139.649],["千葉県",35.605,140.123],["東京都",35.690,139.692],["神奈川県",35.448,139.642],["新潟県",37.902,139.023],["富山県",36.695,137.211],["石川県",36.594,136.626],["福井県",36.065,136.222],["山梨県",35.664,138.568],["長野県",36.651,138.181],["岐阜県",35.391,136.722],["静岡県",34.977,138.383],["愛知県",35.180,136.907],["三重県",34.730,136.509],["滋賀県",35.005,135.869],["京都府",35.021,135.756],["大阪府",34.686,135.520],["兵庫県",34.691,135.183],["奈良県",34.685,135.833],["和歌山県",34.226,135.168],["鳥取県",35.504,134.238],["島根県",35.472,133.051],["岡山県",34.662,133.935],["広島県",34.397,132.460],["山口県",34.186,131.471],["徳島県",34.066,134.559],["香川県",34.340,134.043],["愛媛県",33.842,132.766],["高知県",33.560,133.531],["福岡県",33.607,130.418],["佐賀県",33.249,130.299],["長崎県",32.745,129.874],["熊本県",32.790,130.742],["大分県",33.238,131.613],["宮崎県",31.911,131.424],["鹿児島県",31.560,130.558],["沖縄県",26.212,127.681]].map((a,i)=>({code:i+1,full:a[0],name:a[0]==="北海道"?a[0]:a[0].slice(0,-1),lat:a[1],lon:a[2]}));
+const SAMPLE_OD=`/*OD*/`;
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg', RAD=Math.PI/180, ER=6371;
+const st={places:[],od:new Map(),origin:null,pts:[],cols:[],col:0,shapes:[],k:1,t:0,h:0,sel:-1,isSample:true};
+function dens(ll){const o=[ll[0]];for(let i=1;i<ll.length;i++){const a=ll[i-1],b=ll[i],n=Math.min(40,Math.ceil(Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))/0.08));
+  for(let j=1;j<=n;j++)o.push([a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n])}return o}
+st.shapes=JAPAN.rings.map(r=>({ll:dens(r),closed:true})).concat(JAPAN.borders.map(r=>({ll:dens(r),closed:false,border:true})));
+
+function toXY(lat,lon,o){
+  const p1=o.lat*RAD,p2=lat*RAD,dl=(lon-o.lon)*RAD;
+  const cc=Math.max(-1,Math.min(1,Math.sin(p1)*Math.sin(p2)+Math.cos(p1)*Math.cos(p2)*Math.cos(dl)));
+  const c=Math.acos(cc); if(c<1e-9)return[0,0];
+  const k=c/Math.sin(c);
+  return[ER*k*Math.cos(p2)*Math.sin(dl),-ER*k*(Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))];
+}
+function rowsOf(text){return text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>l.split(/[,\t]/).map(s=>s.trim()))}
+// 都道府県の照合：JIS都道府県コード（1〜47）、全国地方公共団体コード（6桁、または検査数字なしの5桁）、名前
+const BYNAME=new Map();PREF.forEach(p=>{BYNAME.set(p.full,p);BYNAME.set(p.name,p)});
+function checkDigit(c5){let s=0;[6,5,4,3,2].forEach((w,i)=>s+=w*+c5[i]);return(11-s%11)%10}
+function resolve(raw){
+  const s=(raw||'').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/\s/g,'');
+  if(/^\d{1,2}$/.test(s)){const n=+s;return n>=1&&n<=47?{p:PREF[n-1]}:{why:`「${raw}」は都道府県コード（1〜47）の範囲の外です。`}}
+  if(/^\d{5,6}$/.test(s)){
+    let c=s;
+    if(s.length===5&&!s.endsWith('000')){c='0'+s;if(!(c.slice(2,5)==='000'&&checkDigit(c)===+c[5]))return{why:`「${raw}」は都道府県のコードではありません（市区町村のコードは使えません）。`}}
+    const n=+c.slice(0,2);
+    if(c.slice(2,5)!=='000')return{why:`「${raw}」は市区町村などのコードです。都道府県のコード（3〜5桁目が000）を使ってください。`};
+    if(n<1||n>47)return{why:`「${raw}」に当たる都道府県がありません。`};
+    if(c.length===6&&checkDigit(c)!==+c[5])return{why:`「${raw}」は検査数字が合いません（${PREF[n-1].full}は ${c.slice(0,5)}${checkDigit(c)}）。`};
+    return{p:PREF[n-1]};
+  }
+  const p=BYNAME.get(s);return p?{p}:{why:`「${raw}」に当たる都道府県が見つかりません。`};
+}
+function parseOD(text){
+  const rows=rowsOf(text);if(rows.length<2)throw new Error('見出しのほかに1行以上が必要です。');
+  const head=rows[0],od=new Map(),bad=[];
+  const key=raw=>{const r=resolve(raw);if(r.p)return r.p.code;if(bad.length<3&&!bad.includes(r.why))bad.push(r.why);return null};
+  const num=s=>s===undefined||s===''||s==='-'||s==='－'?NaN:+s.replace(/,/g,'');
+  const put=(o,d,vals)=>{if(o===null||d===null||o===d)return;if(!od.has(o))od.set(o,new Map());od.get(o).set(d,vals)};
+  const matrix=head.length>=3&&head.slice(1).every(c=>resolve(c).p);
+  let cols;
+  if(matrix){cols=['値'];const ds=head.slice(1).map(key);
+    for(const c of rows.slice(1)){const o=key(c[0]);ds.forEach((d,j)=>{const v=num(c[1+j]);if(isFinite(v))put(o,d,[v])})}}
+  else{if(head.length<3)throw new Error('列は「起点, 行き先, 値」の3つ以上が必要です。');cols=head.slice(2);
+    for(const c of rows.slice(1))put(key(c[0]),key(c[1]),cols.map((_,j)=>num(c[2+j])))}
+  if(bad.length)throw new Error(bad.join(' '));
+  if(!od.size)throw new Error('読み取れる値がありません。');
+  // 見出しの末尾のかっこ書きを単位として読む（例：コスト（円）→ 列名「コスト」、単位「円」）
+  const units=[];cols=cols.map(c=>{const m=c.match(/^(.+?)\s*[（(]([^（()）]+)[)）]$/);units.push(m?m[2].trim():'');return m?m[1].trim():c});
+  return{cols,units,od,matrix};
+}
+function setOrigin(code){
+  const o=PREF[code-1];st.origin=o;const m=st.od.get(code)||new Map();
+  st.pts=PREF.filter(p=>p!==o).map(p=>({code:p.code,name:p.name,lat:p.lat,lon:p.lon,vals:m.get(p.code)||st.cols.map(()=>NaN)}));
+  st.sel=-1;$('origin').value=code;
+}
+function sAt(x,y,cp,h){
+  let sw=0,ss=0;const h2=h*h;
+  for(const p of cp){const dx=x-p.x,dy=y-p.y,d2=dx*dx+dy*dy+h2;if(d2<1e-6)return p.s;const w=1/d2;sw+=w;ss+=w*p.s}
+  return sw?ss/sw:1;
+}
+function recompute(){
+  const o=st.origin;
+  for(const p of st.pts){[p.x,p.y]=toXY(p.lat,p.lon,o);p.r=Math.hypot(p.x,p.y);p.v=p.vals[st.col]}
+  st.active=st.pts.filter(p=>isFinite(p.v)&&p.v>0&&p.r>0.5);
+  if(st.active.length<1)throw new Error('この列には、0より大きい値を持つ行き先がありません。');
+  let sr=0,sv=0;for(const p of st.active){sr+=p.r;sv+=p.v}
+  st.k=sr/sv;
+  for(const p of st.active)p.s=st.k*p.v/p.r;
+  const hh=st.h;
+  for(const p of st.active)p.sm=hh>0?sAt(p.x,p.y,st.active,hh):p.s;
+  for(const sh of st.shapes){
+    sh.xy=sh.ll.map(c=>toXY(c[1],c[0],o));
+    sh.s=sh.xy.map(q=>sAt(q[0],q[1],st.active,hh));
+  }
+  let x0=0,x1=0,y0=0,y1=0;
+  const ext=(x,y)=>{if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y};
+  for(const p of st.active){ext(p.x,p.y);ext(p.x*p.sm,p.y*p.sm)}
+  // 地図は起点から最遠の行き先の1.25倍までを表示範囲に入れる
+  const lim=1.25*Math.max(...st.active.map(p=>Math.max(p.r,p.r*p.sm)));
+  for(const sh of st.shapes)sh.xy.forEach((q,i)=>{const s=sh.s[i];
+    if(Math.hypot(q[0],q[1])<lim)ext(q[0],q[1]);
+    if(Math.hypot(q[0],q[1])*s<lim)ext(q[0]*s,q[1]*s)});
+  st.b={x0,x1,y0,y1};
+  // 折り重なり：起点から外へ少し進んだのに、変形後は起点に近づく場所の割合
+  let fold=0,tot=0;
+  for(const sh of st.shapes)sh.xy.forEach((q,i)=>{const r=Math.hypot(q[0],q[1]);if(r<1||r>lim)return;tot++;
+    if(1.03*sAt(q[0]*1.03,q[1]*1.03,st.active,hh)<sh.s[i])fold++});
+  st.fold=tot?fold/tot:0;
+  let es=0,em=0,en='';for(const p of st.active){const e=Math.abs(p.sm/p.s-1);es+=e;if(e>em){em=e;en=p.name}}
+  st.err={mean:es/st.active.length,max:em,name:en};
+}
+function nice(x,unit){
+  if(unit==='分'){for(const s of[5,10,15,30,60,120,180,240,360])if(s>=x)return s}
+  const p=Math.pow(10,Math.floor(Math.log10(x)));
+  for(const m of[1,2,5,10])if(m*p>=x)return m*p;return 10*p;
+}
+function mix(a,b,u){const h=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));const A=h(a),B=h(b);
+  return'#'+A.map((v,i)=>Math.round(v+(B[i]-v)*u).toString(16).padStart(2,'0')).join('')}
+function tokens(){const cs=getComputedStyle(document.documentElement),g=n=>cs.getPropertyValue(n).trim();
+  return{bg:g('--bg'),ink:g('--ink'),sub:g('--sub'),line:g('--line'),land:g('--land'),near:g('--near'),far:g('--far'),mid:g('--mid')}}
+function colorOf(s,T){const u=Math.max(-1,Math.min(1,Math.log2(s)/Math.log2(1.6)));return u<0?mix(T.mid,T.near,-u):mix(T.mid,T.far,u)}
+function fmt(v){return Math.abs(v)>=100?Math.round(v).toLocaleString('ja-JP'):v===0?'0':(+v.toPrecision(3)).toLocaleString('ja-JP',{maximumSignificantDigits:3})}
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+
+let W=720,H=720;
+function draw(){
+  const svg=$('map'),T=tokens(),t=st.t,unit=$('unit').value.trim();
+  W=Math.max(280,Math.min(760,$('stage').clientWidth||720));H=Math.round(W*(W<500?1.15:0.9));
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('width',W);svg.setAttribute('height',H);
+  svg.setAttribute('xmlns',NS);svg.setAttribute('font-family','-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif');
+  while(svg.firstChild)svg.removeChild(svg.firstChild);
+  const b=st.b,pad=34,S=Math.min((W-2*pad)/(b.x1-b.x0),(H-2*pad)/(b.y1-b.y0));
+  const ox=(W-(b.x1-b.x0)*S)/2-b.x0*S,oy=(H-(b.y1-b.y0)*S)/2-b.y0*S;
+  const PX=(x,y,s)=>{const f=1+t*(s-1);return[ox+x*f*S,oy+y*f*S]};
+  el('rect',{width:W,height:H,fill:T.bg},svg);
+  const pathOf=(sh,tt)=>{let d='';sh.xy.forEach((q,i)=>{const f=1+tt*(sh.s[i]-1);d+=(i?'L':'M')+(ox+q[0]*f*S).toFixed(1)+','+(oy+q[1]*f*S).toFixed(1)});return d+(sh.closed?'Z':'')};
+  // 陸地
+  let dAll='',dLine='',dBorder='';for(const sh of st.shapes){if(sh.closed)dAll+=pathOf(sh,t);else if(sh.border)dBorder+=pathOf(sh,t);else dLine+=pathOf(sh,t)}
+  if(dAll)el('path',{d:dAll,fill:T.land,stroke:T.sub,'stroke-width':0.8,'stroke-linejoin':'round'},svg);
+  if(dBorder&&$('pref').checked)el('path',{d:dBorder,fill:'none',stroke:T.sub,'stroke-width':0.7,'stroke-linejoin':'round',opacity:0.65},svg);
+  if(dLine)el('path',{d:dLine,fill:'none',stroke:T.sub,'stroke-width':0.8},svg);
+  if($('ghost').checked&&t>0.02){let d0='';for(const sh of st.shapes)if(!sh.border)d0+=pathOf(sh,0);
+    el('path',{d:d0,fill:'none',stroke:T.sub,'stroke-width':0.7,'stroke-dasharray':'2 3',opacity:Math.min(1,t*2)*0.7},svg)}
+  // 同心円：元の地図では km、変形後は値
+  const maxR=Math.max(...st.active.map(p=>p.r)),maxV=Math.max(...st.active.map(p=>p.v));
+  const ring=(rpx,label,op)=>{if(op<0.03||rpx<12)return;
+    el('circle',{cx:ox,cy:oy,r:rpx,fill:'none',stroke:T.line,'stroke-width':1,opacity:op},svg);
+    const a=Math.PI/4,lx=ox+rpx*Math.cos(a),ly=oy+rpx*Math.sin(a);
+    if(lx<W-30&&ly<H-8){const tx=el('text',{x:lx+3,y:ly+11,'font-size':11,fill:T.sub,opacity:op,stroke:T.bg,'stroke-width':3,'paint-order':'stroke'},svg);tx.textContent=label}};
+  const kmStep=nice(maxR/4.5),vStep=nice(maxV/4.5,unit);
+  for(let d=kmStep;d<=maxR*1.3;d+=kmStep)ring(d*S,fmt(d)+' km',1-t);
+  for(let v=vStep;v<=maxV*1.3;v+=vStep)ring(st.k*v*S,fmt(v)+(unit?' '+unit:''),t);
+  // 元の位置からの移動
+  const pos=st.active.map(p=>({p,c:PX(p.x,p.y,p.sm),c0:[ox+p.x*S,oy+p.y*S],col:colorOf(p.s,T)}));
+  const dots=$('dots').checked;
+  if(dots&&t>0.02)for(const q of pos){if(Math.hypot(q.c[0]-q.c0[0],q.c[1]-q.c0[1])<4)continue;
+    el('line',{x1:q.c0[0],y1:q.c0[1],x2:q.c[0],y2:q.c[1],stroke:q.col,'stroke-width':1.5,opacity:0.55,'stroke-linecap':'round'},svg);
+    el('circle',{cx:q.c0[0],cy:q.c0[1],r:2,fill:T.bg,stroke:q.col,'stroke-width':1},svg)}
+  // 点
+  if(dots)for(const q of pos)el('circle',{cx:q.c[0],cy:q.c[1],r:st.sel===st.pts.indexOf(q.p)?7:5,fill:q.col,stroke:T.bg,'stroke-width':2},svg);
+  el('rect',{x:ox-5,y:oy-5,width:10,height:10,fill:T.ink,stroke:T.bg,'stroke-width':2},svg);
+  // ラベル（重なる場合は省く）
+  const boxes=pos.map(q=>[q.c[0]-7,q.c[1]-7,q.c[0]+7,q.c[1]+7]);boxes.push([ox-8,oy-8,ox+8,oy+8]);
+  const hit=B=>B[0]<2||B[2]>W-2||B[1]<2||B[3]>H-2||boxes.some(o=>B[0]<o[2]&&B[2]>o[0]&&B[1]<o[3]&&B[3]>o[1]);
+  const fs=W<500?11:12,place=(name,x,y,bold)=>{const w=[...name].reduce((s,ch)=>s+(ch.charCodeAt(0)>255?fs:fs*0.6),0)+2,h=fs+2;
+    for(const[dx,dy,anc]of[[9,4,'start'],[-9,4,'end'],[0,-10,'middle'],[0,fs+8,'middle']]){
+      const xx=x+dx,yy=y+dy,x0=anc==='start'?xx:anc==='end'?xx-w:xx-w/2,B=[x0,yy-h+2,x0+w,yy+3];
+      if(bold||!hit(B)){boxes.push(B);const tx=el('text',{x:xx,y:yy,'font-size':fs,'text-anchor':anc,fill:T.ink,stroke:T.bg,'stroke-width':3,'paint-order':'stroke','font-weight':bold?700:400},svg);tx.textContent=name;return}}};
+  if($('names').checked){place(st.origin.name,ox,oy,true);
+  const order=pos.slice().sort((a,b)=>(st.pts.indexOf(b.p)===st.sel)-(st.pts.indexOf(a.p)===st.sel)||Math.abs(Math.log(b.p.s))-Math.abs(Math.log(a.p.s)));
+  for(const q of order)place(q.p.name,q.c[0],q.c[1]);}
+  // 当たり判定
+  for(const q of pos){const h=el('circle',{cx:q.c[0],cy:q.c[1],r:16,fill:'transparent','data-i':st.pts.indexOf(q.p)},svg);h.style.cursor='pointer'}
+  st.pos=pos;
+  $('scaleNote').textContent=`変形後は、${fmt(1)}${unit||'単位'}あたり ${fmt(st.k)} km の一定の縮尺です（全行き先の平均の速さ）。四角が起点、点線は元の海岸線、短い線は元の位置からの移動です。`;
+  const pc=v=>v<0.005?'0':(v*100).toFixed(v<0.1?1:0);
+  $('fitNote').textContent=(st.h>0?`なめらかさ ${Math.round(st.h)} km：値と地図上の距離のずれは平均 ${pc(st.err.mean)}%、最大 ${pc(st.err.max)}%（${st.err.name}）。`:'値どおりの距離で描いています。')+`折り重なりは地図の約 ${pc(st.fold)}%。`;
+  $('hval').textContent=Math.round(st.h)+' km';
+  showTip();
+}
+function showTip(){
+  const tip=$('tip'),i=st.sel,q=st.pos&&st.pos.find(q=>st.pts.indexOf(q.p)===i);
+  const mk=$('mk');
+  if(!q){tip.style.display='none';mk.style.visibility='hidden';return}
+  if(st.od.has(q.p.code)){mk.textContent=q.p.name+'を起点にする';mk.style.visibility='visible'}else mk.style.visibility='hidden';
+  const p=q.p,unit=$('unit').value.trim(),pct=Math.round((p.s-1)*100);
+  tip.innerHTML=`<b></b><br>${st.cols[st.col]||'値'}：${fmt(p.v)}${unit?' '+unit:''}<br>直線距離：${fmt(p.r)} km<br>${pct===0?'平均どおり':pct<0?`平均より ${-pct}% 近づく`:`平均より ${pct}% 遠のく`}`;
+  tip.querySelector('b').textContent=p.name;
+  tip.style.display='block';
+  const tw=tip.offsetWidth,th=tip.offsetHeight;
+  let x=q.c[0]+12,y=q.c[1]-th-10;if(x+tw>W)x=q.c[0]-tw-12;if(x<0)x=0;if(y<0)y=q.c[1]+14;
+  tip.style.left=x+'px';tip.style.top=y+'px';
+}
+function table(){
+  const unit=$('unit').value.trim(),rows=st.active.slice().sort((a,b)=>a.v-b.v);
+  const tb=$('tbl');tb.innerHTML='';
+  const tr=(cells,tag)=>{const r=document.createElement('tr');cells.forEach(c=>{const d=document.createElement(tag);d.textContent=c;r.appendChild(d)});tb.appendChild(r)};
+  tr(['行き先',(st.cols[st.col]||'値')+(unit?`（${unit}）`:''),'直線距離（km）','地図上の距離','平均との差'],'th');
+  for(const p of rows){const pct=Math.round((p.s-1)*100);tr([p.name,fmt(p.v),fmt(p.r),fmt(p.r*p.sm)+' km相当',pct===0?'±0%':pct<0?`${-pct}% 近づく`:`${pct}% 遠のく`],'td')}
+}
+function load(ot){
+  const d=parseOD(ot),prev=st.origin&&st.origin.code;
+  st.od=d.od;st.cols=d.cols;st.units=d.units;if(st.col>=d.cols.length)st.col=0;$('unit').value=st.units[st.col];
+  const opt=(sel,list)=>{sel.innerHTML='';list.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)})};
+  opt($('col'),d.cols.map((c,i)=>[i,c]));$('col').value=st.col;
+  const os=[...d.od.keys()].sort((a,b)=>a-b);opt($('origin'),os.map(c=>[c,PREF[c-1].name]));
+  setOrigin(d.od.has(prev)?prev:d.od.has(13)?13:os[0]);
+  recompute();table();draw();
+}
+function blank(){const s=$('map');while(s.firstChild)s.removeChild(s.firstChild);$('tbl').innerHTML='';$('tip').style.display='none';$('mk').style.visibility='hidden';st.pos=null}
+function safe(fn){try{$('err').textContent='';$('err2').textContent='';fn()}catch(e){$('err').textContent=e.message;$('err2').textContent=e.message;blank()}}
+
+$('od').value=SAMPLE_OD;
+safe(()=>load(SAMPLE_OD));
+$('h').addEventListener('input',e=>safe(()=>{st.h=+e.target.value;recompute();table();draw()}));
+$('ghost').addEventListener('change',draw);$('pref').addEventListener('change',draw);$('names').addEventListener('change',draw);$('dots').addEventListener('change',draw);
+$('unit').addEventListener('input',e=>{if(st.units)st.units[st.col]=e.target.value;if(st.pos){table();draw()}});
+$('col').addEventListener('change',e=>safe(()=>{st.col=+e.target.value;$('unit').value=st.units[st.col];st.sel=-1;recompute();table();draw()}));
+$('apply').addEventListener('click',()=>safe(()=>{load($('od').value);st.isSample=$('od').value.trim()===SAMPLE_OD;$('sampleNote').style.display=st.isSample?'':'none'}));
+const go=code=>safe(()=>{setOrigin(+code);recompute();table();draw()});
+$('origin').addEventListener('change',e=>go(e.target.value));
+$('mk').addEventListener('click',()=>{const p=st.pts[st.sel];if(p)go(p.code)});
+$('map').addEventListener('click',e=>{const i=e.target.getAttribute&&e.target.getAttribute('data-i');st.sel=i===null?-1:+i;draw()});
+$('map').addEventListener('mousemove',e=>{if(!matchMedia('(hover:hover)').matches)return;const i=e.target.getAttribute('data-i');if(i!==null&&+i!==st.sel){st.sel=+i;draw()}});
+
+let raf=0;
+// 元の地図と変形後の2つの状態だけを選べる。途中の形は移動の過程としてだけ見せる
+function show(to){
+  $('v0').setAttribute('aria-pressed',String(to===0));$('v1').setAttribute('aria-pressed',String(to===1));
+  if(raf){cancelAnimationFrame(raf);raf=0}
+  const from=st.t;if(from===to)return;
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches){st.t=to;if(st.pos)draw();return}
+  const dur=3000*Math.abs(to-from),t0=performance.now();
+  const step=now=>{const u=Math.min(1,(now-t0)/dur),e=u<.5?2*u*u:1-Math.pow(-2*u+2,2)/2;st.t=u<1?from+(to-from)*e:to;if(st.pos)draw();
+    raf=u<1?requestAnimationFrame(step):0};
+  raf=requestAnimationFrame(step);
+}
+$('v0').addEventListener('click',()=>show(0));$('v1').addEventListener('click',()=>show(1));
+$('copy').addEventListener('click',()=>{
+  const prev=st.sel;st.sel=-1;draw();
+  const svg=$('map').cloneNode(true);svg.querySelectorAll('[data-i]').forEach(n=>n.remove());
+  const s=new XMLSerializer().serializeToString(svg);st.sel=prev;draw();
+  const fallback=()=>{const o=$('svgout');o.style.display='block';o.value=s;o.focus();o.select();$('copyMsg').textContent='下の欄からコピーしてください。'};
+  try{navigator.clipboard.writeText(s).then(()=>{$('copyMsg').textContent='コピーしました。'},fallback)}catch(_){fallback()}
+});
+if(window.ResizeObserver){let lw=0;new ResizeObserver(()=>{const w=$('stage').clientWidth;if(w&&w!==lw){lw=w;if(st.b)draw()}}).observe($('stage'))}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>st.b&&draw());
+</script>
+</body>
+</html>
