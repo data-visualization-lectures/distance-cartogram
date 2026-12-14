@@ -5,7 +5,7 @@
 ## Identity
 
 - `appName` / `chartType`：`distance-cartogram`、scope：`viz`
-- 公開先（予定）：https://distance-cartogram.dataviz.jp/ （未公開。ホスティングとDNSは未設定）
+- 公開先：https://distance-cartogram.dataviz.jp/ （GitHub Pages。紹介ページやツール一覧にはまだ載せていません）
 - 地図の範囲：日本（47都道府県）。保存形式では `meta.mapScope: "japan"` として記録する予定
 - 静的HTML。ビルド不要。CSV / TSV の読み取りは d3-dsv 3.0.1（jsDelivr から読み込み）。ほかの外部ライブラリはありません
 - 共通ライブラリ（認証ヘッダー、ツールヘッダー、設定サイドバー、エディタシェル、設定の互換処理、ロケール）は `https://id.data-viz-lectures.com/lib/*.v1.*` から読み込みます
@@ -80,10 +80,18 @@ node --check js/app.js
 - 見出しを「コスト（円）」と書くと、かっこの中を単位として読み取ります
 - 空欄、`-`、`－` は値なし。0以下の値は行き先として描きません
 
-## コミットとデプロイ
+## コミット
 
-- 骨組みから公開までの変更は、ブランチを切ってPRにします（設計の確認を挟むため）。公開後の小さな修正は `main` に直接コミットします
-- デプロイ先は未定です。決まったらここに手順を書きます。決まるまでデプロイはしません
+骨組みから公開までの変更は、ブランチを切ってPRにします（設計の確認を挟むため）。公開後の小さな修正は `main` に直接コミットします。
+
+## デプロイ
+
+GitHub Pages（`main` ブランチのルート）で配信します。`main` に入った変更は、そのまま反映されます。ビルドはありません（`.nojekyll` で Jekyll の処理を止めています）。
+
+- カスタムドメインは、リポジトリ直下の `CNAME`（`distance-cartogram.dataviz.jp`）です
+- DNS は Squarespace の `dataviz.jp` のカスタムレコードで、ホスト `distance-cartogram` の CNAME を `data-visualization-lectures.github.io` に向けます。レコードの編集は矢崎さんが行います
+- `data-visualization-lectures.github.io/distance-cartogram/` では `.dataviz.jp` の認証 cookie が共有されません。ログイン、保存・読込の確認は `distance-cartogram.dataviz.jp` で行います
+- 戻すときは、`main` を前のコミットへ revert します。配信そのものを止めるときは、リポジトリの Pages を無効にして DNS の CNAME を消します
 
 ## 出典
 
