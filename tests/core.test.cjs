@@ -91,10 +91,10 @@ test('projection: distance and bearing from the origin', () => {
 });
 
 test('map data: closed rings, main islands first', () => {
-  assert.equal(japan.coreCount, 5);
+  assert.equal(japan.coreCount, 7); // Honshu, Hokkaido, Kyushu, Shikoku, Etorofu, Kunashiri, Okinawa
   for (const ring of japan.rings) assert.deepEqual(ring[0], ring[ring.length - 1]);
   const shapes = C.prepareShapes(japan);
-  assert.equal(shapes.filter((s) => s.core).length, 5);
+  assert.equal(shapes.filter((s) => s.core).length, 7);
   assert.equal(shapes.filter((s) => s.border).length, japan.borders.length);
 });
 

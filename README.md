@@ -51,7 +51,7 @@ node --check js/app.js
 - `js/core.js`：DOMに触れない計算部分（ブラウザとnodeの両方で動く）。`SETTINGS_SPEC` もここ
 - `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）
 - `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/style.css`：このツール固有
-- `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/japan.topojson` から作り直せます
+- `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
 - `data/sample.csv`：ローカル確認用のサンプル
 
 ## データ形式
@@ -69,7 +69,7 @@ node --check js/app.js
 
 ## 出典
 
-- 地図：Natural Earth（パブリックドメイン）
+- 地図：「地球地図日本」（国土地理院）を加工して作成。地図の右下に同じ表記を描きます
 - サンプル：国土交通省「第4回（2005年）全国幹線旅客純流動調査」を加工して作成
 - 都道府県コード：総務省「全国地方公共団体コード」
 

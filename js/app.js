@@ -240,6 +240,10 @@
       for (const q of order) label(prefName(q.p.prefecture), q.c[0], q.c[1], false);
     }
 
+    // Map credit. Required by the terms of the source map, so it is part of the image.
+    svgEl('text', { x: W - 10, y: H - 9, 'font-size': 10, 'text-anchor': 'end', fill: MUTED, stroke: HALO, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', class: 'map-credit' }, svg)
+      .textContent = t('地図：「地球地図日本」（国土地理院）を加工して作成', 'Map: based on Global Map Japan (Geospatial Information Authority of Japan), processed');
+
     // Hit targets
     for (const q of positions) svgEl('circle', { cx: q.c[0], cy: q.c[1], r: 16, fill: 'transparent', 'data-code': q.p.code, style: 'cursor:pointer' }, svg);
     state.positions = positions;
