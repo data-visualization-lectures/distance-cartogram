@@ -1,0 +1,588 @@
+// Distance cartogram: editor runtime (chart, viewer controls, setting sidebar).
+(async function () {
+  'use strict';
+
+  const C = window.DistanceCartogramCore;
+  const $ = (id) => document.getElementById(id);
+  const lang = window.DatavizLocale ? window.DatavizLocale.resolve() : 'ja';
+  const en = lang === 'en';
+  const t = (ja, english) => (en ? english : ja);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  const TOOL_CONFIG = {
+    appName: 'distance-cartogram',
+    title: 'Distance Cartogram',
+    gaId: 'G-7NYMBRBRWZ', // sent by the shared auth client; the tool does not call gtag itself
+    exportName: 'distance-cartogram',
+    shareTable: 'distance_cartogram_shares',
+  };
+
+  // Chart colours. Labels follow the shared rule: dark text over a white halo.
+  const INK = '#111827', HALO = '#ffffff', MUTED = '#6b7280', RING = '#d1d5db', LAND = '#f3f4f6';
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function svgEl(tag, attrs, parent) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const k in attrs) node.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  function showError(message) {
+    $('dvz-loading').hidden = true;
+    $('wrapper').setAttribute('hidden', ''); // SVG elements have no hidden property
+    $('dvz-error').textContent = message;
+    $('dvz-error').hidden = false;
+    hideTooltip();
+  }
+  function clearError() {
+    $('dvz-error').hidden = true;
+    $('wrapper').removeAttribute('hidden');
+  }
+
+  const missing = [['DistanceCartogramCore', 'js/core.js'], ['DVZSettingsCompat', 'settings-compat.v1.js'], ['DVZSettingSidebar', 'dvz-setting-sidebar.v1.js']]
+    .filter(([name]) => !window[name]);
+  if (missing.length) {
+    showError(t('必要なスクリプトを読み込めませんでした: ', 'Required scripts could not load: ') + missing.map((m) => m[1]).join(', '));
+    return;
+  }
+
+  const prefName = (p) => (en ? p.en : p.name);
+  const fmt = (v) => C.formatNumber(v, lang);
+
+  // Messages for errors raised by the core.
+  function errorMessage(error) {
+    const d = error.detail || {};
+    const reason = (p) => {
+      const raw = p.raw;
+      switch (p.reason) {
+        case 'code-out-of-range': return t(`「${raw}」は都道府県コード（1〜47）の範囲の外です。`, `"${raw}" is outside the prefecture codes 1-47.`);
+        case 'not-prefecture-code': return t(`「${raw}」は都道府県のコードではありません（市区町村のコードは使えません）。`, `"${raw}" is not a prefecture code (municipality codes are not supported).`);
+        case 'municipality-code': return t(`「${raw}」は市区町村などのコードです。都道府県のコード（3〜5桁目が000）を使ってください。`, `"${raw}" is a municipality code. Use a prefecture code (digits 3-5 are 000).`);
+        case 'unknown-code': return t(`「${raw}」に当たる都道府県がありません。`, `No prefecture has the code "${raw}".`);
+        case 'check-digit': return t(`「${raw}」は検査数字が合いません（${p.prefecture.full}は ${p.expected}）。`, `"${raw}" has a wrong check digit (${p.prefecture.en} is ${p.expected}).`);
+        default: return t(`「${raw}」に当たる都道府県が見つかりません。`, `No prefecture matches "${raw}".`);
+      }
+    };
+    switch (error.code) {
+      case 'too-few-rows': return t('見出しのほかに1行以上が必要です。', 'The table needs at least one row below the header.');
+      case 'too-few-columns': return t('列は「起点, 行き先, 値」の3つ以上が必要です。', 'The table needs at least three columns: origin, destination, value.');
+      case 'unknown-prefecture': return d.problems.map(reason).join(' ');
+      case 'no-values': return t('読み取れる値がありません。', 'No values could be read.');
+      case 'no-positive-values': return t('この起点と列には、0より大きい値を持つ行き先がありません。', 'This origin and column have no destination with a value above 0.');
+      default: return error.message || String(error);
+    }
+  }
+
+  // ---- State ---------------------------------------------------------------
+
+  const state = {
+    shapes: [],
+    table: null,          // { columns, od, matrix }
+    rows: [],             // raw rows as loaded (header first)
+    datasetName: '',
+    titleMode: 'auto',    // auto: the title follows the dataset name
+    settings: window.DVZSettingsCompat.normalize({}, C.SETTINGS_SPEC).settings,
+    result: null,         // output of C.compute
+    progress: 1,          // 0 = original map, 1 = warped
+    selected: null,       // prefecture code pinned by a click
+    positions: [],        // screen positions of the drawn destinations
+  };
+  let animationFrame = 0;
+
+  const columnIndex = () => {
+    const i = state.table.columns.findIndex((c) => c.name === state.settings.valueColumn);
+    return i < 0 ? 0 : i;
+  };
+  const currentColumn = () => state.table.columns[columnIndex()];
+  const currentUnit = () => {
+    const column = currentColumn();
+    const saved = state.settings.units[column.name];
+    return typeof saved === 'string' ? saved : column.unit;
+  };
+  const columnLabel = (column) => column.name || t('値', 'Value');
+  const originCode = () => +state.settings.origin;
+
+  function getSettings() {
+    return { ...state.settings, units: { ...state.settings.units } };
+  }
+
+  // Applies settings to the state and the form controls, then redraws.
+  function applySettings(next) {
+    state.settings = window.DVZSettingsCompat.normalize({ settings: next }, C.SETTINGS_SPEC).settings;
+    if (state.table) {
+      const origins = [...state.table.od.keys()].sort((a, b) => a - b);
+      if (!state.table.od.has(originCode())) state.settings.origin = String(state.table.od.has(13) ? 13 : origins[0]).padStart(2, '0');
+      state.settings.valueColumn = currentColumn().name;
+    }
+    if (!animationFrame) state.progress = state.settings.view === 'warped' ? 1 : 0;
+    syncControls();
+    update();
+  }
+
+  // ---- Chart ---------------------------------------------------------------
+
+  function recompute() {
+    state.result = C.compute({
+      shapes: state.shapes,
+      od: state.table.od,
+      originCode: originCode(),
+      columnIndex: columnIndex(),
+      smoothingKm: state.settings.smoothingKm,
+    });
+  }
+
+  function update() {
+    if (!state.table) return;
+    try {
+      recompute();
+      clearError();
+      draw();
+    } catch (error) {
+      state.result = null;
+      showError(error instanceof C.CoreError ? errorMessage(error) : String(error.message || error));
+    }
+    renderNotes();
+    renderAnnotations();
+  }
+
+  function draw() {
+    const r = state.result;
+    if (!r) return;
+    const svg = $('wrapper'), box = $('chart-container');
+    const W = Math.max(280, box.clientWidth), H = Math.max(240, box.clientHeight);
+    const progress = state.progress, s = state.settings, unit = currentUnit();
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('xmlns', SVG_NS);
+    svg.setAttribute('font-family', '"Noto Sans JP", system-ui, -apple-system, "Hiragino Sans", sans-serif');
+    svg.setAttribute('aria-label', t(`${prefName(r.origin)}を起点とする距離カルトグラム`, `Distance cartogram from ${prefName(r.origin)}`));
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    const b = r.bounds, pad = W < 500 ? 22 : 34;
+    const S = Math.min((W - 2 * pad) / (b.x1 - b.x0), (H - 2 * pad) / (b.y1 - b.y0));
+    const ox = (W - (b.x1 - b.x0) * S) / 2 - b.x0 * S, oy = (H - (b.y1 - b.y0) * S) / 2 - b.y0 * S;
+    const place = (x, y, scale, at) => { const f = 1 + at * (scale - 1); return [ox + x * f * S, oy + y * f * S]; };
+    const pathOf = (shape, at) => {
+      let d = '';
+      for (let i = 0; i < shape.xy.length; i++) {
+        const q = shape.xy[i], f = 1 + at * (shape.s[i] - 1);
+        d += (i ? 'L' : 'M') + (ox + q[0] * f * S).toFixed(1) + ',' + (oy + q[1] * f * S).toFixed(1);
+      }
+      return d + (shape.closed ? 'Z' : '');
+    };
+
+    svgEl('rect', { width: W, height: H, fill: '#ffffff' }, svg);
+
+    // Land and prefecture borders
+    let land = '', borders = '';
+    // An island smaller than about 2 px would vanish, so it gets a dot of a minimum size.
+    const MIN_ISLAND_PX = 2, specks = [];
+    const speckOf = (shape, at) => {
+      if (shape.xy.length > 40) return null;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let i = 0; i < shape.xy.length; i++) {
+        const q = shape.xy[i], f = 1 + at * (shape.s[i] - 1), x = ox + q[0] * f * S, y = oy + q[1] * f * S;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      return Math.max(x1 - x0, y1 - y0) < MIN_ISLAND_PX ? [(x0 + x1) / 2, (y0 + y1) / 2] : null;
+    };
+    for (const shape of r.shapes) {
+      if (shape.border) { borders += pathOf(shape, progress); continue; }
+      const speck = speckOf(shape, progress);
+      if (speck) specks.push(speck); else land += pathOf(shape, progress);
+    }
+    svgEl('path', { d: land, fill: LAND, stroke: MUTED, 'stroke-width': 0.8, 'stroke-linejoin': 'round' }, svg);
+    if (specks.length) svgEl('path', { d: specks.map((c) => `M${c[0].toFixed(1)},${c[1].toFixed(1)}h0`).join(''), fill: 'none', stroke: MUTED, 'stroke-width': MIN_ISLAND_PX, 'stroke-linecap': 'round', class: 'map-specks' }, svg);
+    if (s.showBorders && borders) svgEl('path', { d: borders, fill: 'none', stroke: MUTED, 'stroke-width': 0.7, 'stroke-linejoin': 'round', opacity: 0.6 }, svg);
+    if (s.showGhost && progress > 0.02) {
+      let ghost = '';
+      for (const shape of r.shapes) if (!shape.border) ghost += pathOf(shape, 0);
+      svgEl('path', { d: ghost, fill: 'none', stroke: MUTED, 'stroke-width': 0.7, 'stroke-dasharray': '2 3', opacity: Math.min(1, progress * 2) * 0.7 }, svg);
+    }
+
+    // Distance rings: kilometres on the original map, values on the warped one.
+    const ring = (radius, label, opacity) => {
+      if (opacity < 0.03 || radius < 12) return;
+      svgEl('circle', { cx: ox, cy: oy, r: radius, fill: 'none', stroke: RING, 'stroke-width': 1, opacity }, svg);
+      const lx = ox + radius * Math.SQRT1_2, ly = oy + radius * Math.SQRT1_2;
+      if (lx < W - 30 && ly < H - 8) {
+        svgEl('text', { x: lx + 3, y: ly + 11, 'font-size': 11, fill: MUTED, opacity, stroke: HALO, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round' }, svg).textContent = label;
+      }
+    };
+    const kmStep = C.niceStep(r.maxR / 4.5, 'km'), valueStep = C.niceStep(r.maxV / 4.5, unit);
+    for (let d = kmStep; d <= r.maxR * 1.3; d += kmStep) ring(d * S, fmt(d) + ' km', 1 - progress);
+    for (let v = valueStep; v <= r.maxV * 1.3; v += valueStep) ring(r.k * v * S, fmt(v) + (unit ? ' ' + unit : ''), progress);
+
+    // Destinations, with a short line from where each one started.
+    const positions = r.active.map((p) => ({ p, c: place(p.x, p.y, p.sm, progress), c0: [ox + p.x * S, oy + p.y * S], color: C.colorFor(p.s) }));
+    if (s.showDots && progress > 0.02) {
+      for (const q of positions) {
+        if (Math.hypot(q.c[0] - q.c0[0], q.c[1] - q.c0[1]) < 4) continue;
+        svgEl('line', { x1: q.c0[0], y1: q.c0[1], x2: q.c[0], y2: q.c[1], stroke: q.color, 'stroke-width': 1.5, opacity: 0.55, 'stroke-linecap': 'round' }, svg);
+        svgEl('circle', { cx: q.c0[0], cy: q.c0[1], r: 2, fill: HALO, stroke: q.color, 'stroke-width': 1 }, svg);
+      }
+    }
+    if (s.showDots) {
+      for (const q of positions) svgEl('circle', { cx: q.c[0], cy: q.c[1], r: q.p.code === state.selected ? 7 : 5, fill: q.color, stroke: HALO, 'stroke-width': 2 }, svg);
+    }
+    svgEl('rect', { x: ox - 5, y: oy - 5, width: 10, height: 10, fill: INK, stroke: HALO, 'stroke-width': 2 }, svg);
+
+    // Labels. One that would cover a dot or another label is left out.
+    if (s.showLabels) {
+      const boxes = positions.map((q) => [q.c[0] - 7, q.c[1] - 7, q.c[0] + 7, q.c[1] + 7]);
+      boxes.push([ox - 8, oy - 8, ox + 8, oy + 8]);
+      const blocked = (B) => B[0] < 2 || B[2] > W - 2 || B[1] < 2 || B[3] > H - 2 || boxes.some((o) => B[0] < o[2] && B[2] > o[0] && B[1] < o[3] && B[3] > o[1]);
+      const size = W < 500 ? 11 : 12;
+      const label = (name, x, y, always) => {
+        const width = [...name].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? size : size * 0.6), 0) + 2, height = size + 2;
+        for (const [dx, dy, anchor] of [[9, 4, 'start'], [-9, 4, 'end'], [0, -10, 'middle'], [0, size + 8, 'middle']]) {
+          const xx = x + dx, yy = y + dy, left = anchor === 'start' ? xx : anchor === 'end' ? xx - width : xx - width / 2;
+          const B = [left, yy - height + 2, left + width, yy + 3];
+          if (always || !blocked(B)) {
+            boxes.push(B);
+            svgEl('text', { x: xx, y: yy, 'font-size': size, 'text-anchor': anchor, fill: INK, stroke: HALO, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', 'font-weight': always ? 700 : 400 }, svg).textContent = name;
+            return;
+          }
+        }
+      };
+      label(prefName(r.origin), ox, oy, true);
+      // The selected place first, then the places that moved the most.
+      const order = positions.slice().sort((a, c) => (c.p.code === state.selected) - (a.p.code === state.selected) || Math.abs(Math.log(c.p.s)) - Math.abs(Math.log(a.p.s)));
+      for (const q of order) label(prefName(q.p.prefecture), q.c[0], q.c[1], false);
+    }
+
+    // Map credit. Required by the terms of the source map, so it is part of the image.
+    svgEl('text', { x: W - 10, y: H - 9, 'font-size': 10, 'text-anchor': 'end', fill: MUTED, stroke: HALO, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', class: 'map-credit' }, svg)
+      .textContent = t('地図：「地球地図日本」（国土地理院）を加工して作成', 'Map: based on Global Map Japan (Geospatial Information Authority of Japan), processed');
+
+    // Hit targets
+    for (const q of positions) svgEl('circle', { cx: q.c[0], cy: q.c[1], r: 16, fill: 'transparent', 'data-code': q.p.code, style: 'cursor:pointer' }, svg);
+    state.positions = positions;
+    if (state.selected !== null) showTooltip(state.selected, true);
+  }
+
+  // ---- Tooltip -------------------------------------------------------------
+
+  function hideTooltip() {
+    const tip = $('tooltip');
+    tip.style.display = 'none';
+    tip.classList.remove('is-pinned');
+  }
+
+  function showTooltip(code, pinned) {
+    const q = state.positions.find((x) => x.p.code === code);
+    if (!q) { hideTooltip(); return; }
+    const tip = $('tooltip'), p = q.p, unit = currentUnit(), percent = Math.round((p.s - 1) * 100);
+    tip.replaceChildren();
+    tip.append(el('strong', {}, prefName(p.prefecture)));
+    const line = (text) => tip.append(el('br'), document.createTextNode(text));
+    line(`${columnLabel(currentColumn())}${t('：', ': ')}${fmt(p.v)}${unit ? ' ' + unit : ''}`);
+    line(`${t('直線距離：', 'Straight distance: ')}${fmt(p.r)} km`);
+    line(percent === 0 ? t('平均どおり', 'At the average') : percent < 0 ? t(`平均より ${-percent}% 近づく`, `${-percent}% closer than average`) : t(`平均より ${percent}% 遠のく`, `${percent}% farther than average`));
+    if (pinned && state.table.od.has(code)) {
+      const button = el('button', { type: 'button' }, t(`${prefName(p.prefecture)}を起点にする`, `Set ${prefName(p.prefecture)} as origin`));
+      button.addEventListener('click', () => setOrigin(code));
+      tip.append(button);
+    }
+    tip.classList.toggle('is-pinned', !!pinned);
+    tip.style.display = 'block';
+    const frame = $('wrapper').getBoundingClientRect();
+    const scale = frame.width / ($('wrapper').viewBox.baseVal.width || frame.width);
+    const cx = frame.left + q.c[0] * scale, cy = frame.top + q.c[1] * scale;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let x = cx + 12, y = cy - th - 10;
+    if (x + tw > window.innerWidth - 8) x = cx - tw - 12;
+    if (x < 8) x = 8;
+    if (y < 8) y = cy + 14;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  }
+
+  $('wrapper').addEventListener('click', (event) => {
+    const code = event.target.getAttribute && event.target.getAttribute('data-code');
+    state.selected = code === null ? null : +code;
+    if (state.selected === null) hideTooltip();
+    draw();
+  });
+  $('wrapper').addEventListener('mousemove', (event) => {
+    if (state.selected !== null || !window.matchMedia('(hover:hover)').matches) return;
+    const code = event.target.getAttribute('data-code');
+    if (code === null) hideTooltip(); else showTooltip(+code, false);
+  });
+  $('wrapper').addEventListener('mouseleave', () => { if (state.selected === null) hideTooltip(); });
+
+  // ---- Viewer controls (#dvz-controls) --------------------------------------
+
+  function setOrigin(code) {
+    state.selected = null;
+    hideTooltip();
+    applySettings({ ...state.settings, origin: String(code).padStart(2, '0') });
+  }
+
+  // Moves between the original and the warped map. Only the two ends can be
+  // chosen; the shapes in between are shown as the way there.
+  function setView(view) {
+    state.settings.view = view;
+    syncControls();
+    const to = view === 'warped' ? 1 : 0, from = state.progress;
+    if (animationFrame) { cancelAnimationFrame(animationFrame); animationFrame = 0; }
+    if (from === to) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { state.progress = to; draw(); return; }
+    const duration = 3000 * Math.abs(to - from), start = performance.now();
+    const step = (now) => {
+      const u = Math.min(1, (now - start) / duration), eased = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      state.progress = u < 1 ? from + (to - from) * eased : to;
+      draw();
+      animationFrame = u < 1 ? requestAnimationFrame(step) : 0;
+    };
+    animationFrame = requestAnimationFrame(step);
+  }
+
+  function buildControls() {
+    const row = el('div', { class: 'dvz-controls-row' });
+    const control = (labelText, child, tag) => {
+      const wrap = el(tag || 'label', { class: 'dvz-control' });
+      wrap.append(el('span', { class: 'dvz-control-label' }, labelText), child);
+      return wrap;
+    };
+    const origin = el('select', { id: 'control-origin', class: 'dvz-control-select' });
+    origin.addEventListener('change', () => setOrigin(+origin.value));
+
+    const segment = el('div', { class: 'dvz-control-segment', role: 'group', 'aria-label': t('地図の切り替え', 'Map view') });
+    for (const [view, text] of [['original', t('元の地図', 'Original')], ['warped', t('変形後', 'Warped')]]) {
+      const button = el('button', { type: 'button', class: 'dvz-control-btn', 'data-view': view, 'aria-pressed': 'false' }, text);
+      button.addEventListener('click', () => setView(view));
+      segment.append(button);
+    }
+
+    const column = el('select', { id: 'control-column', class: 'dvz-control-select' });
+    column.addEventListener('change', () => {
+      state.selected = null;
+      hideTooltip();
+      applySettings({ ...state.settings, valueColumn: column.value });
+    });
+    const columnWrap = control(t('値', 'Value'), column);
+    columnWrap.id = 'control-column-wrap';
+
+    row.append(control(t('起点', 'Origin'), origin), control(t('表示', 'View'), segment, 'div'), columnWrap);
+    $('dvz-controls').replaceChildren(row);
+  }
+
+  function setOptions(select, options, value) {
+    select.replaceChildren(...options.map(([v, text]) => el('option', { value: v }, text)));
+    select.value = value;
+  }
+
+  // Makes every control show the current settings.
+  function syncControls() {
+    if (!state.table) return;
+    const s = state.settings;
+    const origins = [...state.table.od.keys()].sort((a, b) => a - b);
+    setOptions($('control-origin'), origins.map((c) => [String(c), prefName(C.PREFECTURES[c - 1])]), String(originCode()));
+    setOptions($('control-column'), state.table.columns.map((c) => [c.name, columnLabel(c)]), currentColumn().name);
+    $('control-column-wrap').hidden = state.table.columns.length < 2;
+    for (const button of document.querySelectorAll('#dvz-controls [data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === s.view));
+
+    const set = (id, value) => { const node = $(id); if (node && document.activeElement !== node) node.value = value; };
+    set('setting-unit', currentUnit());
+    set('setting-smoothingKm', s.smoothingKm);
+    set('setting-annotateTitle', s.annotateTitle);
+    set('setting-annotateSource', s.annotateSource);
+    set('setting-annotateSourceUrl', s.annotateSourceUrl);
+    for (const key of ['showDots', 'showLabels', 'showBorders', 'showGhost']) { const node = $('setting-' + key); if (node) node.checked = s[key]; }
+    if ($('unit-column')) $('unit-column').textContent = t(`「${columnLabel(currentColumn())}」の単位`, `Unit of "${columnLabel(currentColumn())}"`);
+  }
+
+  // ---- Setting sidebar -----------------------------------------------------
+
+  function section(heading) {
+    const node = el('div', { class: 'panel-section' });
+    if (heading) node.append(el('h3', { class: 'panel-heading' }, heading));
+    return node;
+  }
+  function textField(key, labelText, type, onInput) {
+    const input = el('input', { id: 'setting-' + key, type: type || 'text' });
+    input.addEventListener('input', () => onInput(input.value));
+    return [el('label', { for: input.id, class: 'panel-label panel-label--spaced' }, labelText), input];
+  }
+  function checkField(key, labelText) {
+    const input = el('input', { id: 'setting-' + key, type: 'checkbox' });
+    input.addEventListener('change', () => applySettings({ ...state.settings, [key]: input.checked }));
+    const row = el('label', { class: 'check-row' });
+    row.append(input, el('span', {}, labelText));
+    return row;
+  }
+
+  // Tabs, their order and labels. Values, defaults and ranges live in SETTINGS_SPEC.
+  const SIDEBAR_SPEC = [
+    {
+      id: 'tab-data', label: t('データ', 'Data'),
+      render(panel) {
+        const loaded = section(t('読込済みデータ', 'Loaded data'));
+        loaded.classList.add('common-tab-section');
+        loaded.append(el('div', { id: 'data-summary', class: 'summary-list' }));
+        const preview = section(t('データプレビュー（先頭5行）', 'Data preview (first 5 rows)'));
+        preview.classList.add('common-tab-section');
+        preview.append(el('div', { id: 'data-preview', class: 'data-preview' }));
+        panel.classList.add('common-data-tab');
+        panel.append(loaded, preview);
+      },
+    },
+    {
+      id: 'tab-mapping', label: t('マッピング', 'Mapping'),
+      render(panel) {
+        const s = section(t('単位', 'Unit'));
+        const input = el('input', { id: 'setting-unit', type: 'text', placeholder: t('なし', 'None') });
+        input.addEventListener('input', () => applySettings({ ...state.settings, units: { ...state.settings.units, [currentColumn().name]: input.value } }));
+        s.append(el('label', { for: 'setting-unit', id: 'unit-column', class: 'panel-label' }), input,
+          el('p', { class: 'panel-note' }, t('見出しを「コスト（円）」のように書くと、かっこの中を単位として読み取ります。ここで書き換えられます。', 'A header such as "Cost (yen)" sets the unit from the brackets. You can change it here.')));
+        panel.append(s);
+      },
+    },
+    {
+      id: 'tab-style', label: t('スタイル', 'Style'),
+      render(panel) {
+        const smooth = section(t('補間のなめらかさ', 'Smoothing'));
+        const range = el('input', { id: 'setting-smoothingKm', type: 'range', min: 0, max: 500, step: 5, 'aria-label': t('補間のなめらかさ', 'Smoothing') });
+        range.addEventListener('input', () => applySettings({ ...state.settings, smoothingKm: +range.value }));
+        const row = el('div', { class: 'range-row' });
+        row.append(range, el('output', { id: 'smoothing-value', for: 'setting-smoothingKm' }));
+        smooth.append(row, el('p', { id: 'fit-note', class: 'panel-note', role: 'status' }));
+        const display = section(t('表示', 'Display'));
+        display.append(checkField('showDots', t('地点の丸', 'Place dots')), checkField('showLabels', t('地名', 'Place names')),
+          checkField('showBorders', t('都道府県の境界', 'Prefecture borders')), checkField('showGhost', t('元の海岸線を重ねる', 'Overlay the original coastline')));
+        panel.append(smooth, display);
+      },
+    },
+    {
+      id: 'tab-annotate', label: t('注釈', 'Annotate'),
+      render(panel) {
+        const s = section();
+        const title = textField('annotateTitle', t('タイトル', 'Title'), 'text', (value) => { state.titleMode = 'custom'; applySettings({ ...state.settings, annotateTitle: value }); });
+        title[0].classList.remove('panel-label--spaced');
+        s.append(...title,
+          ...textField('annotateSource', t('出典', 'Source'), 'text', (value) => applySettings({ ...state.settings, annotateSource: value })),
+          ...textField('annotateSourceUrl', t('出典URL', 'Source URL'), 'url', (value) => applySettings({ ...state.settings, annotateSourceUrl: value })));
+        panel.append(s);
+      },
+    },
+    {
+      id: 'tab-export', label: t('出力', 'Export'),
+      render(panel) {
+        panel.classList.add('common-export-tab');
+      },
+    },
+  ];
+
+  // Smoothing and scale notes under the slider.
+  function renderNotes() {
+    const r = state.result, note = $('fit-note'), out = $('smoothing-value');
+    if (out) out.textContent = Math.round(state.settings.smoothingKm) + ' km';
+    if (!note) return;
+    if (!r) { note.textContent = ''; return; }
+    const percent = (v) => (v < 0.005 ? '0' : (v * 100).toFixed(v < 0.1 ? 1 : 0));
+    const unit = currentUnit();
+    const fit = state.settings.smoothingKm > 0
+      ? t(`値と地図上の距離のずれは平均 ${percent(r.error.mean)}%、最大 ${percent(r.error.max)}%（${prefName(r.error.at)}）。`, `Map distance differs from the value by ${percent(r.error.mean)}% on average, ${percent(r.error.max)}% at most (${prefName(r.error.at)}).`)
+      : t('値どおりの距離で描いています。', 'Distances match the values exactly.');
+    note.textContent = fit
+      + t(`折り重なりは海岸線の約 ${percent(r.fold)}%。`, ` About ${percent(r.fold)}% of the coastline folds over.`)
+      + t(`変形後の縮尺は、1${unit || '単位'}あたり ${fmt(r.k)} km です。`, ` On the warped map, 1 ${unit || 'unit'} is ${fmt(r.k)} km.`);
+  }
+
+  // Title above the chart, source below the controls. Empty ones are hidden.
+  function renderAnnotations() {
+    const s = state.settings;
+    $('chart-title').textContent = s.annotateTitle;
+    const source = $('chart-source');
+    source.replaceChildren();
+    const text = s.annotateSource.trim();
+    if (!text) return;
+    const prefix = t('出典: ', 'Source: ');
+    const body = text.replace(/^(出典|Source)\s*[:：]\s*/i, '');
+    source.append(document.createTextNode(prefix));
+    if (/^https?:\/\//i.test(s.annotateSourceUrl.trim())) source.append(el('a', { href: s.annotateSourceUrl.trim(), target: '_blank', rel: 'noopener' }, body));
+    else source.append(document.createTextNode(body));
+  }
+
+  function renderDataTab() {
+    const summary = $('data-summary'), preview = $('data-preview');
+    if (!summary || !state.table) return;
+    const line = el('div', { class: 'data-source-line' });
+    line.append(el('span', { class: 'data-source-badge', 'data-source-type': 'sample' }, t('サンプル', 'Sample')), el('span', { class: 'data-source-name' }, state.datasetName));
+    const pairs = [...state.table.od.values()].reduce((sum, m) => sum + m.size, 0);
+    summary.replaceChildren(line,
+      el('p', { class: 'data-meta-summary' }, t(`${state.rows.length - 1}行 · 起点 ${state.table.od.size} · 起点と行き先の組 ${pairs}`, `${state.rows.length - 1} rows · ${state.table.od.size} origins · ${pairs} origin-destination pairs`)),
+      el('p', { class: 'data-meta-columns', title: state.rows[0].join(', ') }, state.rows[0].join(', ')));
+    const table = el('table');
+    state.rows.slice(0, 6).forEach((cells, i) => {
+      const tr = el('tr');
+      cells.forEach((cell) => tr.append(el(i ? 'td' : 'th', {}, cell)));
+      table.append(tr);
+    });
+    preview.replaceChildren(table);
+  }
+
+  // ---- Data ----------------------------------------------------------------
+
+  function loadRows(rows, name) {
+    const table = C.parseTable(rows);
+    state.table = table;
+    state.rows = rows;
+    state.datasetName = name;
+    state.selected = null;
+    const next = { ...state.settings, valueColumn: table.columns.some((c) => c.name === state.settings.valueColumn) ? state.settings.valueColumn : table.columns[0].name };
+    if (state.titleMode === 'auto') next.annotateTitle = name;
+    applySettings(next);
+    renderDataTab();
+  }
+
+  // ---- Start ---------------------------------------------------------------
+
+  window.DVZSettingSidebar.mount({
+    root: '#dvz-sidebar',
+    tabs: SIDEBAR_SPEC.map((tab) => ({ ...tab, render(panel) { panel.classList.add('sidebar-panel'); tab.render(panel); } })),
+    defaultTabId: 'tab-data',
+    labels: { select: t('タブを選択', 'Select a settings tab') },
+    tabListLabel: t('チャート設定', 'Chart settings'),
+  });
+  $('dvz-sidebar').setAttribute('aria-label', t('チャート設定', 'Chart settings'));
+  document.documentElement.lang = lang;
+  $('dvz-loading').textContent = t('地図を読み込んでいます…', 'Loading the map…');
+  buildControls();
+  if (window.DVZEditorShell) window.DVZEditorShell.mount({ appSelector: '.dvz-app' });
+
+  // Tool adapter: the one place other code reads and writes chart settings.
+  window.DistanceCartogram = { TOOL_CONFIG, SIDEBAR_SPEC, SETTINGS_SPEC: C.SETTINGS_SPEC, getSettings, applySettings, render: draw };
+
+  try {
+    const fetchOk = async (url) => { const response = await fetch(url); if (!response.ok) throw new Error(url + ': ' + response.status); return response; };
+    const [japan, sample] = await Promise.all([
+      fetchOk('data/japan.json').then((r) => r.json()),
+      fetchOk('data/sample.csv').then((r) => r.text()),
+    ]);
+    state.shapes = C.prepareShapes(japan);
+    $('dvz-loading').hidden = true;
+    loadRows(C.parseDelimited(sample), t('都道府県間の所要時間（2005年）', 'Travel time between prefectures (2005)'));
+  } catch (error) {
+    showError(error instanceof C.CoreError ? errorMessage(error) : t('地図またはデータを読み込めませんでした。', 'The map or the data could not be loaded.') + ' ' + (error.message || ''));
+  }
+
+  // Redraw when the chart area changes size.
+  let lastSize = '';
+  new ResizeObserver(() => {
+    const box = $('chart-container'), size = box.clientWidth + 'x' + box.clientHeight;
+    if (size !== lastSize) { lastSize = size; if (state.result) draw(); }
+  }).observe($('chart-container'));
+
+  // Shared tool header: title only for now. Save, load and share come with project I/O.
+  customElements.whenDefined('dataviz-tool-header').then(() => {
+    const header = document.querySelector('dataviz-tool-header');
+    if (header && header.setConfig) header.setConfig({ logo: { type: 'text', text: t('距離カルトグラム', 'Distance Cartogram') }, buttons: [] });
+  });
+})();

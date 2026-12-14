@@ -1,22 +1,76 @@
 # distance-cartogram
 
-距離カルトグラム。1つの起点からの値（所要時間、コストなど）が地図上の距離になるように、日本地図を歪める可視化ツールです。データの道具箱（dataviz.jp）向け。
+距離カルトグラム。1つの起点からの値（所要時間、コストなど）が地図上の距離になるように、日本地図を歪める可視化ツールです。方角は元の地図のまま保ちます。データの道具箱（dataviz.jp）向け。
 
-- 公開先（予定）：https://distance-cartogram.dataviz.jp/
-- appName：`distance-cartogram`、scope：`viz`
+## Identity
+
+- `appName` / `chartType`：`distance-cartogram`、scope：`viz`
+- 公開先（予定）：https://distance-cartogram.dataviz.jp/ （未公開。ホスティングとDNSは未設定）
+- 地図の範囲：日本（47都道府県）。保存形式では `meta.mapScope: "japan"` として記録する予定
+- 静的HTML。ビルド不要。外部ライブラリは同梱していません
+- 共通ライブラリ（認証ヘッダー、ツールヘッダー、設定サイドバー、エディタシェル、設定の互換処理、ロケール）は `https://id.data-viz-lectures.com/lib/*.v1.*` から読み込みます
 
 ## 現在の状態
 
-試作の段階です。製品版（共通ヘッダー、設定サイドバー、プロジェクト保存、公開シェア）は未着手です。
+骨組みの段階です。
 
-- `prototype/index.html`：試作（単一HTML。ブラウザで直接開けます）
-- `prototype/src/`：試作のソースとビルドスクリプト
-- `docs/HANDOFF.md`：仕様、決定事項、未確認の点、製品化の手順
+| 機能 | 状態 |
+|---|---|
+| 変形の計算、都道府県の照合、表の読み取り（`js/core.js`） | 実装済み、テストあり |
+| 地図の描画、起点・表示・値の列の切り替え（`#dvz-controls`） | 実装済み |
+| 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
+| データのアップロード、`data_url`、catalog のサンプル | 未実装（いまは `data/sample.csv` を読む） |
+| プロジェクトの保存・読込、`?projectId=` | 未実装 |
+| SVG / PNG / CSV / JSON の書き出し、凡例 | 未実装 |
+| 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 未実装 |
+| APIレジストリ、catalog、紹介ページ | 未登録 |
+
+設計と残りの手順は `docs/HANDOFF.md` にあります。試作は `prototype/` に残しています。
+
+## ローカル確認
+
+```sh
+python3 -m http.server 8732 --bind 127.0.0.1
+```
+
+`http://127.0.0.1:8732/?auth_debug&lang=ja` を開きます。英語は `lang=en`。`auth_debug` を付けると、未ログインでもログイン画面へ移動しません。共通ライブラリを読み込むので、ネットワーク接続が必要です。
+
+## 検証
+
+```sh
+node --test tests/*.test.cjs
+```
+
+```sh
+node --check js/app.js
+```
+
+## 構成
+
+- `index.html`：編集画面
+- `js/core.js`：DOMに触れない計算部分（ブラウザとnodeの両方で動く）。`SETTINGS_SPEC` もここ
+- `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）
+- `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/style.css`：このツール固有
+- `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
+- `data/sample.csv`：ローカル確認用のサンプル
+
+## データ形式
+
+- 縦長：`起点, 行き先, 値…`。値の列は複数置けます
+- 行列：1行目と1列目に都道府県、行が起点
+- 都道府県は、名前（東京、東京都、Tokyo）、JIS都道府県コード（13）、全国地方公共団体コード（130001、検査数字を省いた13000）のどれでも書けます
+- 見出しを「コスト（円）」と書くと、かっこの中を単位として読み取ります
+- 空欄、`-`、`－` は値なし。0以下の値は行き先として描きません
+
+## コミットとデプロイ
+
+- 骨組みから公開までの変更は、ブランチを切ってPRにします（設計の確認を挟むため）。公開後の小さな修正は `main` に直接コミットします
+- デプロイ先は未定です。決まったらここに手順を書きます。決まるまでデプロイはしません
 
 ## 出典
 
-- サンプルの所要時間：国土交通省「第4回（2005年）全国幹線旅客純流動調査」
-- 地図：地球地図日本（国土地理院）を jpn-atlas 経由で加工
+- 地図：「地球地図日本」（国土地理院）を加工して作成。地図の右下に同じ表記を描きます
+- サンプル：国土交通省「第4回（2005年）全国幹線旅客純流動調査」を加工して作成
 - 都道府県コード：総務省「全国地方公共団体コード」
 
-利用条件の確認は `docs/HANDOFF.md` の6章を参照してください。
+詳細は `THIRD_PARTY.md` と `data/provenance/README.md`。
