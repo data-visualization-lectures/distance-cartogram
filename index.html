@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>距離カルトグラム | Distance Cartogram</title>
+  <meta name="description" content="1つの起点からの所要時間やコストが、地図上の距離になるように日本地図を歪めるツール">
+  <link rel="stylesheet" href="https://id.data-viz-lectures.com/lib/dvz-editor-shell.v1.css">
+  <link rel="stylesheet" href="https://id.data-viz-lectures.com/lib/dvz-setting-sidebar.v1.css">
+  <link rel="stylesheet" href="css/dvz-common.css?v=1">
+  <link rel="stylesheet" href="css/style.css?v=1">
+</head>
+<body>
+  <dataviz-tool-header></dataviz-tool-header>
+
+  <div class="dvz-app">
+    <div id="main-area">
+      <main id="dvz-chart">
+        <h1 id="chart-title"></h1>
+        <div id="chart-area">
+          <div id="chart-container">
+            <div id="dvz-loading" class="empty-state" role="status">地図を読み込んでいます…</div>
+            <div id="dvz-error" role="alert" hidden></div>
+            <svg id="wrapper" role="img" hidden></svg>
+          </div>
+        </div>
+        <div id="dvz-controls"></div>
+        <div id="chart-source"></div>
+      </main>
+    </div>
+    <aside id="dvz-sidebar" class="dvz-setting-sidebar" data-dvz-setting-sidebar aria-label="チャート設定"></aside>
+  </div>
+  <div id="tooltip" class="dvz-tooltip" role="status"></div>
+
+  <!-- Shared authentication header. supabase must load before the auth client. -->
+  <script src="https://id.data-viz-lectures.com/lib/supabase.v1.js"></script>
+  <script src="https://id.data-viz-lectures.com/lib/dataviz-auth-client.v1.js"></script>
+  <script src="https://id.data-viz-lectures.com/lib/dataviz-tool-header.v1.js" defer></script>
+
+  <script src="https://id.data-viz-lectures.com/lib/dataviz-locale.v1.js"></script>
+  <script src="https://id.data-viz-lectures.com/lib/settings-compat.v1.js"></script>
+  <script src="https://id.data-viz-lectures.com/lib/dvz-setting-sidebar.v1.js"></script>
+  <script src="https://id.data-viz-lectures.com/lib/dvz-editor-shell.v1.js"></script>
+  <script src="js/core.js?v=1"></script>
+  <script src="js/app.js?v=1"></script>
+</body>
+</html>
