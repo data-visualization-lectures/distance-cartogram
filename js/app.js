@@ -86,10 +86,12 @@
     table: null,          // { columns, od, matrix }
     rows: [],             // raw rows as loaded (header first)
     datasetName: '',
-    sourceType: 'sample', // sample | upload | url
+    sourceType: 'sample', // sample | upload | url | project
     titleMode: 'auto',    // auto: the title follows the dataset name
     sourceMode: 'auto',   // auto: the source follows the sample's metadata
     projectLoadStarted: false,
+    projectId: null,      // saved project this editor would overwrite
+    projectName: null,
     settings: window.DVZSettingsCompat.normalize({}, C.SETTINGS_SPEC).settings,
     result: null,         // output of C.compute
     progress: 1,          // 0 = original map, 1 = warped
@@ -259,6 +261,19 @@
       for (const q of order) label(prefName(q.p.prefecture), q.c[0], q.c[1], false);
     }
 
+    // Legend: what the dot colours mean.
+    if (s.legendPosition !== 'none' && s.showDots) {
+      const rows = [[C.COLORS.near, t('平均より近づく', 'Closer than average')], [C.COLORS.mid, t('平均どおり', 'At the average')], [C.COLORS.far, t('平均より遠のく', 'Farther than average')]];
+      const lw = (en ? 150 : 112), lh = rows.length * 16 + 10, [vert, side] = s.legendPosition.split('-');
+      const lx = side === 'left' ? 10 : W - 10 - lw, ly = vert === 'top' ? 10 : H - 26 - lh;
+      const g = svgEl('g', { class: 'map-legend', transform: `translate(${lx},${ly})` }, svg);
+      svgEl('rect', { width: lw, height: lh, rx: 4, fill: HALO, 'fill-opacity': 0.85 }, g);
+      rows.forEach(([color, label], i) => {
+        svgEl('circle', { cx: 12, cy: 13 + i * 16, r: 4.5, fill: color, stroke: HALO, 'stroke-width': 1 }, g);
+        svgEl('text', { x: 23, y: 17 + i * 16, 'font-size': 11, fill: INK }, g).textContent = label;
+      });
+    }
+
     // Map credit. Required by the terms of the source map, so it is part of the image.
     svgEl('text', { x: W - 10, y: H - 9, 'font-size': 10, 'text-anchor': 'end', fill: MUTED, stroke: HALO, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', class: 'map-credit' }, svg)
       .textContent = t('地図：「地球地図日本」（国土地理院）を加工して作成', 'Map: based on Global Map Japan (Geospatial Information Authority of Japan), processed');
@@ -406,6 +421,7 @@
     set('setting-annotateTitle', s.annotateTitle);
     set('setting-annotateSource', s.annotateSource);
     set('setting-annotateSourceUrl', s.annotateSourceUrl);
+    set('setting-legendPosition', s.legendPosition);
     for (const key of ['showDots', 'showLabels', 'showBorders', 'showGhost']) { const node = $('setting-' + key); if (node) node.checked = s[key]; }
     if ($('unit-column')) $('unit-column').textContent = t(`「${columnLabel(currentColumn())}」の単位`, `Unit of "${columnLabel(currentColumn())}"`);
   }
@@ -500,6 +516,10 @@
         s.append(...title,
           ...textField('annotateSource', t('出典', 'Source'), 'text', (value) => { state.sourceMode = 'custom'; applySettings({ ...state.settings, annotateSource: value }); }),
           ...textField('annotateSourceUrl', t('出典URL', 'Source URL'), 'url', (value) => { state.sourceMode = 'custom'; applySettings({ ...state.settings, annotateSourceUrl: value }); }));
+        const legend = el('select', { id: 'setting-legendPosition' });
+        legend.append(...[['top-left', t('左上', 'Top left')], ['top-right', t('右上', 'Top right')], ['bottom-left', t('左下', 'Bottom left')], ['bottom-right', t('右下', 'Bottom right')], ['none', t('なし', 'None')]].map(([v, text]) => el('option', { value: v }, text)));
+        legend.addEventListener('change', () => applySettings({ ...state.settings, legendPosition: legend.value }));
+        s.append(el('label', { for: legend.id, class: 'panel-label panel-label--spaced' }, t('凡例', 'Legend')), legend);
         panel.append(s);
       },
     },
@@ -507,6 +527,21 @@
       id: 'tab-export', label: t('出力', 'Export'),
       render(panel) {
         panel.classList.add('common-export-tab');
+        const icon = '<svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"></path></svg>';
+        const group = (heading, buttons) => {
+          const node = el('div', { class: 'panel-section common-tab-section export-actions' });
+          node.append(el('h3', { class: 'common-panel-heading' }, heading));
+          for (const [id, label, run] of buttons) {
+            const button = el('button', { id, type: 'button', class: 'dvz-btn common-export-button' });
+            button.innerHTML = icon;
+            button.append(label);
+            button.addEventListener('click', () => exportWith(run));
+            node.append(button);
+          }
+          return node;
+        };
+        panel.append(group(t('画像', 'Image'), [['export-svg-btn', 'SVG', exportSvg], ['export-png-btn', 'PNG (2x)', exportPng]]),
+          group(t('データ', 'Data'), [['export-csv-btn', 'CSV', exportCsv], ['export-json-btn', 'JSON', exportJson]]));
       },
     },
   ];
@@ -546,7 +581,7 @@
     const summary = $('data-summary'), preview = $('data-preview');
     if (!summary || !state.table) return;
     const line = el('div', { class: 'data-source-line' });
-    line.append(el('span', { class: 'data-source-badge', 'data-source-type': state.sourceType === 'sample' ? 'sample' : 'upload' }, { sample: t('サンプル', 'Sample'), upload: t('アップロード', 'Upload'), url: 'URL' }[state.sourceType]), el('span', { class: 'data-source-name' }, state.datasetName));
+    line.append(el('span', { class: 'data-source-badge', 'data-source-type': state.sourceType === 'sample' ? 'sample' : 'upload' }, { sample: t('サンプル', 'Sample'), upload: t('アップロード', 'Upload'), url: 'URL', project: t('プロジェクト', 'Project') }[state.sourceType]), el('span', { class: 'data-source-name' }, state.datasetName));
     const pairs = [...state.table.od.values()].reduce((sum, m) => sum + m.size, 0);
     summary.replaceChildren(line,
       el('p', { class: 'data-meta-summary' }, t(`${state.rows.length - 1}行 · 起点 ${state.table.od.size} · 起点と行き先の組 ${pairs}`, `${state.rows.length - 1} rows · ${state.table.od.size} origins · ${pairs} origin-destination pairs`)),
@@ -698,9 +733,8 @@
 
   // First data on screen. A failed step falls through to the next one.
   async function loadInitialData() {
-    if (hasProjectRoute()) {
-      $('dvz-loading').hidden = true;
-      showError(t('保存したプロジェクトの読込は、まだ使えません。', 'Loading a saved project is not available yet.'));
+    if (hasProjectRoute()) { // restored by the header setup below
+      $('dvz-loading').textContent = t('プロジェクトを読み込んでいます…', 'Loading the project…');
       return;
     }
     const dataUrl = params.get('data_url');
@@ -757,10 +791,198 @@
     if (size !== lastSize) { lastSize = size; if (state.result) draw(); }
   }).observe($('chart-container'));
 
-  // Shared tool header: title only for now. Save, load and share come with project I/O.
+  // ---- Project save and load ----------------------------------------------
+
+  const ANNOTATION_KEYS = ['annotateTitle', 'annotateSource', 'annotateSourceUrl', 'legendPosition'];
+  const MAP_SCOPE = C.MAP_SCOPES[0];
+
+  // The chart as saved: { version, chartType, data: { rows }, settings, dataName, meta }.
+  function getChartData() {
+    if (!state.table) return null;
+    const payload = window.DVZSettingsCompat.build(C.SETTINGS_SPEC, { data: { rows: state.rows }, settings: getSettings() });
+    payload.dataName = state.datasetName;
+    payload.meta = { mapScope: MAP_SCOPE };
+    for (const key of ANNOTATION_KEYS) payload[key] = payload.settings[key]; // mirrored at the top level, as other tools do
+    return payload;
+  }
+  function getProjectData() {
+    const chartData = getChartData();
+    return chartData && { version: 1, chartType: C.SETTINGS_SPEC.chartType, meta: { mapScope: MAP_SCOPE }, chartData };
+  }
+
+  // Restores a saved chart. Used for projects now and for shared pages later.
+  function loadChartData(raw, fallbackName) {
+    const normalized = window.DVZSettingsCompat.normalize(raw, C.SETTINGS_SPEC);
+    const rows = normalized.data && normalized.data.rows;
+    if (!Array.isArray(rows) || !rows.every(Array.isArray)) throw new Error(t('保存されたデータを読み取れませんでした。', 'The saved data could not be read.'));
+    const settings = { ...normalized.settings };
+    // An empty top-level annotation must not hide a filled one under settings, and the other way round.
+    const stored = (raw && raw.settings) || {};
+    for (const key of ANNOTATION_KEYS) {
+      const candidates = [raw && raw[key], stored[key]].filter((v) => typeof v === 'string');
+      const filled = candidates.find((v) => v.trim() !== '');
+      if (filled !== undefined) settings[key] = filled;
+    }
+    const before = { settings: state.settings, titleMode: state.titleMode, sourceMode: state.sourceMode };
+    state.settings = window.DVZSettingsCompat.normalize({ settings }, C.SETTINGS_SPEC).settings;
+    state.titleMode = 'custom';
+    state.sourceMode = 'custom';
+    try {
+      loadRows(C.cleanRows(rows), (raw && raw.dataName) || fallbackName || '', { sourceType: 'project' });
+    } catch (error) {
+      Object.assign(state, before);
+      throw error;
+    }
+  }
+
+  function onProjectLoad(projectData, meta) {
+    state.projectLoadStarted = true;
+    const m = meta || {};
+    const group = m.isGroupProject === true; // a group project is saved as a new copy, never overwritten
+    const id = m.id || (m.project && m.project.id) || null, name = m.name || (m.project && m.project.name) || null;
+    try {
+      loadChartData(projectData && projectData.chartData ? projectData.chartData : projectData, name);
+      state.projectId = group ? null : id;
+      state.projectName = group ? null : name;
+      return true;
+    } catch (error) {
+      if (state.table) toast(failureMessage(error), 'error', 8000); else showError(failureMessage(error));
+      return false;
+    }
+  }
+
+  async function restoreProjectFromRoute(h, projectId) {
+    state.projectLoadStarted = true;
+    const fail = (message) => { $('dvz-loading').hidden = true; showError(message); };
+    if (typeof h.loadProject !== 'function') { fail(t('プロジェクトを読み込めませんでした。', 'The project could not be loaded.')); return; }
+    try {
+      const data = await h.loadProject(projectId); // returns the saved data and does not call onProjectLoad
+      if (!data) { fail(t('プロジェクトが見つかりません。', 'The project was not found.')); return; }
+      const context = typeof h.getProjectContext === 'function' ? (h.getProjectContext() || {}) : {};
+      onProjectLoad(data, { id: projectId, name: context.projectName || null, isGroupProject: context.sourceType === 'group-project' });
+    } catch (error) {
+      console.error('[distance-cartogram] project route restore failed', error);
+      fail(t('プロジェクトを読み込めませんでした。', 'The project could not be loaded.'));
+    }
+  }
+
+  async function buildSavePayload() {
+    const data = getProjectData();
+    if (!data) return null;
+    let thumbnailDataUri = null;
+    try { thumbnailDataUri = (await rasterize(640, 1)).toDataURL('image/png'); } catch (_) { thumbnailDataUri = null; }
+    return { name: state.projectName || state.settings.annotateTitle || state.datasetName || t('距離カルトグラム', 'Distance Cartogram'), data, thumbnailDataUri, existingProjectId: state.projectId };
+  }
+
+  // ---- Export ----------------------------------------------------------------
+
+  // Copy of the chart for files. A label drawn as one outlined text becomes two
+  // texts, white edge behind and dark fill in front, so every viewer shows it alike.
+  function cloneChartSvg() {
+    const clone = $('wrapper').cloneNode(true);
+    clone.removeAttribute('id');
+    clone.removeAttribute('hidden');
+    clone.setAttribute('xmlns', SVG_NS);
+    for (const text of [...clone.querySelectorAll('text[paint-order]')]) {
+      const edge = text.cloneNode(true);
+      edge.removeAttribute('paint-order');
+      edge.setAttribute('fill', 'none');
+      for (const name of ['paint-order', 'stroke', 'stroke-width', 'stroke-linejoin']) text.removeAttribute(name);
+      text.before(edge);
+    }
+    for (const node of clone.querySelectorAll('[data-code]')) node.remove(); // hit targets
+    return clone;
+  }
+  function download(blob, extension) {
+    const url = URL.createObjectURL(blob), link = el('a', { href: url, download: `${TOOL_CONFIG.exportName}.${extension}` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function rasterize(targetWidth, scale) {
+    const svg = $('wrapper'), clone = cloneChartSvg();
+    const width = svg.viewBox.baseVal.width, height = svg.viewBox.baseVal.height;
+    if (!state.result || !width || !height) throw new Error('No chart');
+    clone.setAttribute('width', width);
+    clone.setAttribute('height', height);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' }));
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+      const canvas = el('canvas');
+      canvas.width = targetWidth || width * scale;
+      canvas.height = targetWidth ? Math.round(targetWidth * height / width) : height * scale;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function exportSvg() {
+    download(new Blob([new XMLSerializer().serializeToString(cloneChartSvg())], { type: 'image/svg+xml;charset=utf-8' }), 'svg');
+  }
+  async function exportPng() {
+    const canvas = await rasterize(null, 2);
+    download(await new Promise((resolve) => canvas.toBlob(resolve, 'image/png')), 'png');
+  }
+  // What the map shows for the current origin and value column, one row per destination.
+  function exportCsv() {
+    const r = state.result, unit = currentUnit(), value = columnLabel(currentColumn()) + (unit ? `（${unit}）` : '');
+    const rows = [[t('起点', 'Origin'), t('行き先', 'Destination'), value, t('直線距離（km）', 'Straight-line distance (km)'), t('地図上の距離（km）', 'Distance on the map (km)'), t('平均との比', 'Ratio to the average')]];
+    for (const p of r.active) rows.push([prefName(r.origin), prefName(p.prefecture), p.v, +p.r.toFixed(1), +(p.r * p.sm).toFixed(1), +p.s.toFixed(3)]);
+    download(new Blob(['\uFEFF' + window.d3.csvFormatRows(rows)], { type: 'text/csv;charset=utf-8' }), 'csv');
+  }
+  function exportJson() {
+    download(new Blob([JSON.stringify(getChartData(), null, 2)], { type: 'application/json' }), 'json');
+  }
+  async function exportWith(run) {
+    if (!state.result) { toast(t('書き出すチャートがありません', 'There is no chart to export'), 'error'); return; }
+    toast(t('書き出し中です', 'Exporting'), 'info', 3000);
+    try { await run(); } catch (error) { toast(t('書き出せませんでした', 'The export failed') + ': ' + failureMessage(error), 'error', 6000); }
+  }
+
+  Object.assign(window.DistanceCartogram, { getChartData, loadChartData });
+
+  // ---- Shared tool header: sample data, load, save ---------------------------
+
   customElements.whenDefined('dataviz-tool-header').then(() => {
-    const header = document.querySelector('dataviz-tool-header');
-    if (header && header.setConfig) header.setConfig({ logo: { type: 'text', text: t('距離カルトグラム', 'Distance Cartogram') }, buttons: [] });
-    if (header && header.setSampleConfig) header.setSampleConfig({ toolId: TOOL_CONFIG.appName, onSampleSelect });
+    const h = header();
+    if (!h || !h.setConfig) return;
+    const applyButtons = () => {
+      const compact = window.matchMedia('(max-width: 640px)').matches;
+      h.setConfig({
+        logo: { type: 'text', text: t('距離カルトグラム', 'Distance Cartogram') },
+        buttons: [
+          { label: compact ? t('読込', 'Load') : t('プロジェクトの読込', 'Load'), action: () => h.showLoadModal(), align: 'right' },
+          {
+            label: compact ? t('保存', 'Save') : t('プロジェクトの保存', 'Save'),
+            action: async () => {
+              toast(t('保存準備中です', 'Preparing to save'), 'info', 5000);
+              const payload = await buildSavePayload();
+              if (!payload) { toast(t('保存するデータがありません', 'There is no data to save'), 'error'); return; }
+              h.showSaveModal(payload);
+            },
+            align: 'right',
+          },
+        ],
+      });
+    };
+    applyButtons();
+    window.addEventListener('resize', applyButtons);
+    if (h.setProjectConfig) h.setProjectConfig({
+      appName: TOOL_CONFIG.appName,
+      toolName: '距離カルトグラム',
+      toolNameEn: TOOL_CONFIG.title,
+      onProjectLoad,
+      onProjectSave: (meta) => {
+        const m = meta || {};
+        state.projectId = m.id || (m.project && m.project.id) || state.projectId;
+        state.projectName = m.name || (m.project && m.project.name) || state.projectName;
+      },
+      onProjectDelete: () => { state.projectId = null; state.projectName = null; },
+    });
+    if (h.setSampleConfig) h.setSampleConfig({ toolId: TOOL_CONFIG.appName, onSampleSelect });
+    const projectId = params.get('projectId');
+    if (projectId) restoreProjectFromRoute(h, projectId);
   });
 })();
