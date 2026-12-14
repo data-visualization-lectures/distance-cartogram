@@ -180,8 +180,24 @@
 
     // Land and prefecture borders
     let land = '', borders = '';
-    for (const shape of r.shapes) { if (shape.border) borders += pathOf(shape, progress); else land += pathOf(shape, progress); }
+    // An island smaller than about 2 px would vanish, so it gets a dot of a minimum size.
+    const MIN_ISLAND_PX = 2, specks = [];
+    const speckOf = (shape, at) => {
+      if (shape.xy.length > 40) return null;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let i = 0; i < shape.xy.length; i++) {
+        const q = shape.xy[i], f = 1 + at * (shape.s[i] - 1), x = ox + q[0] * f * S, y = oy + q[1] * f * S;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      return Math.max(x1 - x0, y1 - y0) < MIN_ISLAND_PX ? [(x0 + x1) / 2, (y0 + y1) / 2] : null;
+    };
+    for (const shape of r.shapes) {
+      if (shape.border) { borders += pathOf(shape, progress); continue; }
+      const speck = speckOf(shape, progress);
+      if (speck) specks.push(speck); else land += pathOf(shape, progress);
+    }
     svgEl('path', { d: land, fill: LAND, stroke: MUTED, 'stroke-width': 0.8, 'stroke-linejoin': 'round' }, svg);
+    if (specks.length) svgEl('path', { d: specks.map((c) => `M${c[0].toFixed(1)},${c[1].toFixed(1)}h0`).join(''), fill: 'none', stroke: MUTED, 'stroke-width': MIN_ISLAND_PX, 'stroke-linecap': 'round', class: 'map-specks' }, svg);
     if (s.showBorders && borders) svgEl('path', { d: borders, fill: 'none', stroke: MUTED, 'stroke-width': 0.7, 'stroke-linejoin': 'round', opacity: 0.6 }, svg);
     if (s.showGhost && progress > 0.02) {
       let ghost = '';
