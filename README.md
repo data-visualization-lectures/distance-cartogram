@@ -21,8 +21,8 @@
 | 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
 | データのアップロード（CSV / TSV）、起点・行き先の列の割り当て | 実装済み |
 | `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。catalog には未登録なので、いまは `data/sample.csv` に落ちる |
-| プロジェクトの保存・読込、`?projectId=` | 未実装 |
-| SVG / PNG / CSV / JSON の書き出し、凡例 | 未実装 |
+| プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリに未登録なので、実際の保存は未確認 |
+| SVG / PNG / CSV / JSON の書き出し、凡例 | 実装済み |
 | 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 未実装 |
 | APIレジストリ、catalog、紹介ページ | 未登録 |
 
@@ -57,10 +57,20 @@ node --check js/app.js
 
 ## データの読み込み順
 
-1. `?projectId=`（保存したプロジェクト。未実装で、指定すると案内を表示して何も読み込みません）
+1. `?projectId=`（保存したプロジェクト。指定があるあいだは 2〜4 を実行しません）
 2. `?data_url=`（読めないときはサンプルに切り替えます）
 3. `https://app.dataviz.jp/catalog.json` のうち `compatibleTools` に `distance-cartogram` があるエントリ
 4. `data/sample.csv`
+
+## 保存形式
+
+`{ version: 1, chartType: "distance-cartogram", meta: { mapScope: "japan" }, chartData }`。`chartData` は `DVZSettingsCompat.build()` の結果に次を足したものです。
+
+- `data.rows`：読み込んだ表そのまま（1行目が見出し、文字列の配列の配列）
+- `dataName`、`meta.mapScope`
+- 注釈（`annotateTitle`、`annotateSource`、`annotateSourceUrl`、`legendPosition`）は `settings` とトップレベルの両方に書きます。読むときは、空でない方を採ります
+
+復元は `window.DistanceCartogram.loadChartData()` の1か所です。JSON の書き出しは `chartData` と同じ内容です。
 
 ## データ形式
 

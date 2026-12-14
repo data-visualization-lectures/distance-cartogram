@@ -65,6 +65,7 @@
       annotateTitle: { type: 'string', default: '' },
       annotateSource: { type: 'string', default: '' },
       annotateSourceUrl: { type: 'string', default: '' },
+      legendPosition: { type: 'enum', default: 'top-left', values: ['none', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] },
     },
   };
 

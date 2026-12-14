@@ -176,7 +176,7 @@ test('colours: blue when closer, vermilion when farther, grey at the average', (
 test('settings spec is version 1 with the planned fields', () => {
   assert.equal(C.SETTINGS_SPEC.version, 1);
   assert.equal(C.SETTINGS_SPEC.chartType, 'distance-cartogram');
-  assert.deepEqual(Object.keys(C.SETTINGS_SPEC.fields).sort(), ['annotateSource', 'annotateSourceUrl', 'annotateTitle', 'destinationColumn', 'origin', 'originColumn', 'showBorders', 'showDots', 'showGhost', 'showLabels', 'smoothingKm', 'units', 'valueColumn', 'view']);
+  assert.deepEqual(Object.keys(C.SETTINGS_SPEC.fields).sort(), ['annotateSource', 'annotateSourceUrl', 'annotateTitle', 'destinationColumn', 'legendPosition', 'origin', 'originColumn', 'showBorders', 'showDots', 'showGhost', 'showLabels', 'smoothingKm', 'units', 'valueColumn', 'view']);
   assert.deepEqual(C.MAP_SCOPES, ['japan']);
 });
 
