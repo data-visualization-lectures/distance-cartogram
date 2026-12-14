@@ -21,9 +21,9 @@
 | 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
 | データのアップロード（CSV / TSV）、起点・行き先の列の割り当て | 実装済み |
 | `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。catalog には未登録なので、いまは `data/sample.csv` に落ちる |
-| プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリには登録済み。ログインしての実際の保存は未確認 |
+| プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリには登録済み。2026-12-15 に本番ホストで保存と `?projectId=` の復元を確認 |
 | SVG / PNG / CSV / JSON の書き出し、凡例 | 実装済み |
-| 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 実装済み。本番のテーブルと関数は 2026-12-15 に適用。ログインしての実際の発行は未確認（下の「公開シェア」） |
+| 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 実装済み。本番のテーブルと関数は 2026-12-15 に適用し、同日に本番ホストで保存 → シェア → 公開ページの表示まで確認（下の「公開シェア」） |
 | catalog、紹介ページ | 未登録 |
 
 設計と残りの手順は `docs/HANDOFF.md` にあります。試作は `prototype/` に残しています。
@@ -54,7 +54,7 @@ node --check js/app.js
 - `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）。`index.html` と `share.html` の両方が読みます。ページに `#dvz-sidebar` があれば編集画面、無ければ公開ページとして動きます
 - `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/chart.css`：地図・`#dvz-controls`・ツールチップ（編集画面と公開ページで共用）。`css/style.css`：編集画面だけ。`css/share.css`：公開ページだけ
 - `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
-- `data/sample.csv`：ローカル確認用のサンプル
+- `data/sample.csv`：ローカル確認用のサンプル。`python3 scripts/build-sample.py` で `data/source/2015DW_050SL_TM.xlsx` から作り直せます
 - `supabase/migrations/`：シェア用テーブルの SQL
 
 ## データの読み込み順
@@ -111,7 +111,7 @@ GitHub Pages（`main` ブランチのルート）で配信します。`main` に
 ## 出典
 
 - 地図：「地球地図日本」（国土地理院）を加工して作成。地図の右下に同じ表記を描きます
-- サンプル：国土交通省「第4回（2005年）全国幹線旅客純流動調査」を加工して作成
+- サンプル：国土交通省「第6回（2015年）全国幹線旅客純流動調査」を加工して作成
 - 都道府県コード：総務省「全国地方公共団体コード」
 
 詳細は `THIRD_PARTY.md` と `data/provenance/README.md`。

@@ -711,10 +711,10 @@
   // The copy kept in this repository, for when the catalog has no entry or cannot be reached.
   const LOCAL_SAMPLE = {
     fileUrl: 'data/sample.csv',
-    name: '都道府県間の所要時間（2005年）',
-    nameEn: 'Travel time between prefectures (2005)',
-    source: '国土交通省「第4回（2005年）全国幹線旅客純流動調査」を加工して作成',
-    sourceEn: 'Ministry of Land, Infrastructure, Transport and Tourism, 4th Inter-Regional Travel Survey (2005), processed',
+    name: '都道府県間の所要時間（2015年）',
+    nameEn: 'Travel time between prefectures (2015)',
+    source: '国土交通省「第6回（2015年）全国幹線旅客純流動調査」を加工して作成',
+    sourceEn: 'Ministry of Land, Infrastructure, Transport and Tourism, 6th Inter-Regional Travel Survey (2015), processed',
     sourceUrl: 'https://www.mlit.go.jp/sogoseisaku/soukou/sogoseisaku_soukou_fr_000018.html',
   };
 
