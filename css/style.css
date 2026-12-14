@@ -13,72 +13,6 @@
 #dvz-chart > #dvz-controls { grid-row: 3; }
 #dvz-chart > #chart-source { grid-row: 4; }
 
-[hidden] {
-  display: none !important;
-}
-
-#dvz-error {
-  margin: 16px;
-  padding: 14px 16px;
-  border-radius: 8px;
-  background: #fff4ed;
-  color: #9a3412;
-  font-size: 0.86rem;
-  line-height: 1.6;
-}
-
-#wrapper {
-  touch-action: manipulation;
-}
-
-/* Viewer controls */
-.dvz-control-btn {
-  height: 30px;
-  min-width: 30px;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  background: #fff;
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #374151;
-}
-
-.dvz-control-segment {
-  display: inline-flex;
-}
-
-.dvz-control-segment .dvz-control-btn {
-  border-radius: 0;
-  margin-left: -1px;
-}
-
-.dvz-control-segment .dvz-control-btn:first-child {
-  margin-left: 0;
-  border-radius: 8px 0 0 8px;
-}
-
-.dvz-control-segment .dvz-control-btn:last-child {
-  border-radius: 0 8px 8px 0;
-}
-
-.dvz-control-btn[aria-pressed="true"] {
-  position: relative;
-  border-color: #111827;
-  background: #111827;
-  color: #fff;
-}
-
-#dvz-controls .dvz-control[hidden] {
-  display: none;
-}
-
-.dvz-control-btn:focus-visible,
-.dvz-control-select:focus-visible {
-  outline: 2px solid #0f6cbd;
-  outline-offset: 2px;
-}
-
 /* Sidebar */
 .panel-note {
   margin: 8px 0 0;
@@ -110,28 +44,6 @@
   font-size: 0.8rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-/* Tooltip: pinned on a selected place it carries a button. */
-.dvz-tooltip.is-pinned {
-  pointer-events: auto;
-}
-
-.dvz-tooltip button {
-  display: block;
-  margin-top: 8px;
-  min-height: 30px;
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  border-radius: 6px;
-  background: transparent;
-  color: #fff;
-  font-size: 0.78rem;
-  font-weight: 600;
-  padding: 4px 10px;
-}
-
-.dvz-tooltip button:hover {
-  background: rgba(255, 255, 255, 0.14);
 }
 
 /* Stacked layout (sidebar under the chart): let the app area scroll so the
