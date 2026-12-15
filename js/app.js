@@ -403,7 +403,8 @@
     }
     let value = state.settings.smoothingKm >= SMOOTHING_MAX ? 0 : state.settings.smoothingKm, last = performance.now();
     const step = (now) => {
-      value = Math.min(SMOOTHING_MAX, value + (now - last) * SMOOTHING_MAX / PLAY_MS);
+      // A stalled frame (hidden tab, busy page) counts as 100 ms, so the sweep never jumps ahead.
+      value = Math.min(SMOOTHING_MAX, value + Math.min(100, now - last) * SMOOTHING_MAX / PLAY_MS);
       last = now;
       playFrame = value < SMOOTHING_MAX ? requestAnimationFrame(step) : 0;
       applySettings({ ...state.settings, smoothingKm: Math.round(value) });
