@@ -56,6 +56,66 @@
   color: #fff;
 }
 
+.dvz-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dvz-control-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+}
+
+.dvz-control-value {
+  min-width: 42px;
+  color: #374151;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dvz-control-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #374151;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dvz-control-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #111827;
+}
+
+/* One-point slider: an even 2px track, a 20px knob lifted off it. */
+.dvz-control-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.dvz-control-seek::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: #9ca3af; }
+.dvz-control-seek::-moz-range-track { height: 2px; border-radius: 1px; background: #9ca3af; }
+.dvz-control-seek::-moz-range-progress { background: transparent; }
+.dvz-control-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -9px; border: 3px solid #e5e7eb; border-radius: 50%; background: #111827; box-shadow: 0 0 0 1.5px #111827; }
+.dvz-control-seek::-moz-range-thumb { width: 14px; height: 14px; border: 3px solid #e5e7eb; border-radius: 50%; background: #111827; box-shadow: 0 0 0 1.5px #111827; }
+
+.dvz-control-seek:focus-visible,
+.dvz-control-check input:focus-visible {
+  outline: 2px solid #0f6cbd;
+  outline-offset: 2px;
+}
+
 #dvz-controls .dvz-control[hidden] {
   display: none;
 }

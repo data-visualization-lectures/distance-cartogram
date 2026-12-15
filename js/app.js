@@ -359,6 +359,7 @@
   // Moves between the original and the warped map. Only the two ends can be
   // chosen; the shapes in between are shown as the way there.
   function setView(view) {
+    if (view !== 'warped') stopPlay();
     state.settings.view = view;
     syncControls();
     const to = view === 'warped' ? 1 : 0, from = state.progress;
@@ -373,6 +374,42 @@
       animationFrame = u < 1 ? requestAnimationFrame(step) : 0;
     };
     animationFrame = requestAnimationFrame(step);
+  }
+
+  // Playback of the smoothing: sweeps it from where it is to the maximum, so a
+  // viewer sees the exact map relax into the smoothed one.
+  const SMOOTHING_MAX = C.SETTINGS_SPEC.fields.smoothingKm.max, PLAY_MS = 10000;
+  let playFrame = 0;
+  function syncPlay() {
+    const button = $('control-play');
+    if (!button) return;
+    const playing = !!playFrame, label = playing ? t('一時停止', 'Pause') : t('なめらかさを再生', 'Play smoothing');
+    button.innerHTML = playing
+      ? '<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg>'
+      : '<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path fill="currentColor" d="M4 2l10 6-10 6z"/></svg>';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+  function stopPlay() {
+    if (playFrame) { cancelAnimationFrame(playFrame); playFrame = 0; }
+    syncPlay();
+  }
+  function togglePlay() {
+    if (playFrame) { stopPlay(); return; }
+    // Smoothing only shows on the warped map.
+    if (state.settings.view !== 'warped') {
+      if (animationFrame) { cancelAnimationFrame(animationFrame); animationFrame = 0; }
+      state.settings.view = 'warped';
+    }
+    let value = state.settings.smoothingKm >= SMOOTHING_MAX ? 0 : state.settings.smoothingKm, last = performance.now();
+    const step = (now) => {
+      value = Math.min(SMOOTHING_MAX, value + (now - last) * SMOOTHING_MAX / PLAY_MS);
+      last = now;
+      playFrame = value < SMOOTHING_MAX ? requestAnimationFrame(step) : 0;
+      applySettings({ ...state.settings, smoothingKm: Math.round(value) });
+    };
+    playFrame = requestAnimationFrame(step);
+    applySettings({ ...state.settings, smoothingKm: Math.round(value) });
   }
 
   function buildControls() {
@@ -401,8 +438,26 @@
     const columnWrap = control(t('値', 'Value'), column);
     columnWrap.id = 'control-column-wrap';
 
-    row.append(control(t('起点', 'Origin'), origin), control(t('表示', 'View'), segment, 'div'), columnWrap);
+    const play = el('button', { id: 'control-play', type: 'button', class: 'dvz-control-btn dvz-control-play' });
+    play.addEventListener('click', togglePlay);
+    const seek = el('input', { id: 'control-smoothingKm', type: 'range', class: 'dvz-control-seek', min: 0, max: SMOOTHING_MAX, step: 5, 'aria-label': t('補間のなめらかさ', 'Smoothing') });
+    seek.addEventListener('input', () => { stopPlay(); applySettings({ ...state.settings, smoothingKm: +seek.value }); });
+    const smoothing = el('div', { class: 'dvz-control-group' });
+    smoothing.append(play, seek, el('output', { id: 'smoothing-value', for: 'control-smoothingKm', class: 'dvz-control-value' }));
+
+    const layers = el('div', { class: 'dvz-control-group', role: 'group', 'aria-label': t('表示する要素', 'Layers') });
+    for (const [key, text] of [['showDots', t('地点', 'Dots')], ['showLabels', t('地名', 'Names')], ['showBorders', t('県境', 'Borders')], ['showGhost', t('元の海岸線', 'Original coast')]]) {
+      const input = el('input', { id: 'control-' + key, type: 'checkbox' });
+      input.addEventListener('change', () => applySettings({ ...state.settings, [key]: input.checked }));
+      const label = el('label', { class: 'dvz-control-check' });
+      label.append(input, el('span', {}, text));
+      layers.append(label);
+    }
+
+    row.append(control(t('起点', 'Origin'), origin), control(t('表示', 'View'), segment, 'div'), columnWrap,
+      control(t('なめらかさ', 'Smoothing'), smoothing, 'div'), layers);
     $('dvz-controls').replaceChildren(row);
+    syncPlay();
   }
 
   function setOptions(select, options, value) {
@@ -431,12 +486,13 @@
 
     const set = (id, value) => { const node = $(id); if (node && document.activeElement !== node) node.value = value; };
     set('setting-unit', currentUnit());
-    set('setting-smoothingKm', s.smoothingKm);
+    set('control-smoothingKm', s.smoothingKm);
     set('setting-annotateTitle', s.annotateTitle);
     set('setting-annotateSource', s.annotateSource);
     set('setting-annotateSourceUrl', s.annotateSourceUrl);
     set('setting-legendPosition', s.legendPosition);
-    for (const key of ['showDots', 'showLabels', 'showBorders', 'showGhost']) { const node = $('setting-' + key); if (node) node.checked = s[key]; }
+    for (const key of ['showDots', 'showLabels', 'showBorders', 'showGhost']) { const node = $('control-' + key); if (node) node.checked = s[key]; }
+    syncPlay();
     if ($('unit-column')) $('unit-column').textContent = t(`「${columnLabel(currentColumn())}」の単位`, `Unit of "${columnLabel(currentColumn())}"`);
   }
 
@@ -452,14 +508,6 @@
     input.addEventListener('input', () => onInput(input.value));
     return [el('label', { for: input.id, class: 'panel-label panel-label--spaced' }, labelText), input];
   }
-  function checkField(key, labelText) {
-    const input = el('input', { id: 'setting-' + key, type: 'checkbox' });
-    input.addEventListener('change', () => applySettings({ ...state.settings, [key]: input.checked }));
-    const row = el('label', { class: 'check-row' });
-    row.append(input, el('span', {}, labelText));
-    return row;
-  }
-
   // Tabs, their order and labels. Values, defaults and ranges live in SETTINGS_SPEC.
   const SIDEBAR_SPEC = [
     {
@@ -509,16 +557,11 @@
     {
       id: 'tab-style', label: t('スタイル', 'Style'),
       render(panel) {
-        const smooth = section(t('補間のなめらかさ', 'Smoothing'));
-        const range = el('input', { id: 'setting-smoothingKm', type: 'range', min: 0, max: 500, step: 5, 'aria-label': t('補間のなめらかさ', 'Smoothing') });
-        range.addEventListener('input', () => applySettings({ ...state.settings, smoothingKm: +range.value }));
-        const row = el('div', { class: 'range-row' });
-        row.append(range, el('output', { id: 'smoothing-value', for: 'setting-smoothingKm' }));
-        smooth.append(row, el('p', { id: 'fit-note', class: 'panel-note', role: 'status' }));
-        const display = section(t('表示', 'Display'));
-        display.append(checkField('showDots', t('地点の丸', 'Place dots')), checkField('showLabels', t('地名', 'Place names')),
-          checkField('showBorders', t('都道府県の境界', 'Prefecture borders')), checkField('showGhost', t('元の海岸線を重ねる', 'Overlay the original coastline')));
-        panel.append(smooth, display);
+        // Smoothing and the display checkboxes are viewer controls below the map.
+        const fit = section(t('変形の精度', 'Fit'));
+        fit.append(el('p', { id: 'fit-note', class: 'panel-note', role: 'status' }),
+          el('p', { class: 'panel-note' }, t('補間のなめらかさと、地点・地名・県境・元の海岸線の表示は、地図の下で切り替えます。公開ページの閲覧者も同じ操作を使えます。保存したときの状態が、公開ページの最初の表示になります。', 'Smoothing and the dots, names, borders and original coastline are switched below the map. Viewers of the public page get the same controls. The state you save is what the public page shows first.')));
+        panel.append(fit);
       },
     },
     {
