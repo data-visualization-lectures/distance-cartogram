@@ -25,26 +25,6 @@
   display: none;
 }
 
-.range-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.range-row input[type="range"] {
-  flex: 1 1 auto;
-  min-width: 0;
-  accent-color: var(--dvz-accent);
-}
-
-.range-row output {
-  flex: 0 0 auto;
-  min-width: 4.5em;
-  color: #4b5563;
-  font-size: 0.8rem;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Stacked layout (sidebar under the chart): let the app area scroll so the
    whole sidebar stays reachable; the chart keeps a fixed share of the height. */
