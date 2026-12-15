@@ -12,7 +12,7 @@
 
 ## 現在の状態
 
-公開前です。編集画面・公開ページ・公開シェアの本番側（テーブルと関数）まであり、catalog・紹介ページへの登録が残っています。
+公開前です。編集画面・公開ページ・公開シェアの本番側（テーブルと関数）と catalog への登録まであり、紹介ページとツール一覧への登録が残っています。
 
 | 機能 | 状態 |
 |---|---|
@@ -20,11 +20,12 @@
 | 地図の描画、起点・表示・値の列の切り替え（`#dvz-controls`） | 実装済み |
 | 設定サイドバー（5タブ）と `SIDEBAR_SPEC` / `SETTINGS_SPEC` v1 | タブの枠と、単位・なめらかさ・表示・注釈の設定まで |
 | データのアップロード（CSV / TSV）、起点・行き先の列の割り当て | 実装済み |
-| `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。catalog には未登録なので、いまは `data/sample.csv` に落ちる |
+| `?data_url=`、catalog のサンプル、ヘッダーの「サンプルデータ」 | 実装済み。2026-12-15 に本番ホストで、catalog のサンプルが自動で読み込まれること、`?lang=en` で英語版になること、ヘッダーの「サンプルデータ」に出ることを確認 |
 | プロジェクトの保存・読込、`?projectId=` | 実装済み。APIレジストリには登録済み。2026-12-15 に本番ホストで保存と `?projectId=` の復元を確認 |
 | SVG / PNG / CSV / JSON の書き出し、凡例 | 実装済み |
 | 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 実装済み。本番のテーブルと関数は 2026-12-15 に適用し、同日に本番ホストで保存 → シェア → 公開ページの表示まで確認（下の「公開シェア」） |
-| catalog、紹介ページ | 未登録 |
+| catalog | 登録済み（dataviz-app の `public/catalog.json`、id `distance-cartogram-jp-prefecture-travel-time-2015`。ファイルは `public/data/distance-cartogram/` の日本語版と英語版） |
+| 紹介ページ、ツール一覧 | 未登録 |
 
 設計と残りの手順は `docs/HANDOFF.md` にあります。試作は `prototype/` に残しています。
 
@@ -54,7 +55,7 @@ node --check js/app.js
 - `js/app.js`：描画、`#dvz-controls`、設定サイドバー（`SIDEBAR_SPEC`）、ツールアダプター（`window.DistanceCartogram` の `getSettings` / `applySettings` / `render`）。`index.html` と `share.html` の両方が読みます。ページに `#dvz-sidebar` があれば編集画面、無ければ公開ページとして動きます
 - `css/dvz-common.css`：共通シェルの見た目（weighted-directed-flow-map からのコピー）。`css/chart.css`：地図・`#dvz-controls`・ツールチップ（編集画面と公開ページで共用）。`css/style.css`：編集画面だけ。`css/share.css`：公開ページだけ
 - `data/japan.json`：地図。`node scripts/build-map.cjs` で `data/source/gm-jpn-bnd_u_2_1.zip` から作り直せます
-- `data/sample.csv`：ローカル確認用のサンプル。`python3 scripts/build-sample.py` で `data/source/2015DW_050SL_TM.xlsx` から作り直せます
+- `data/sample.csv`：catalog を読めないときに使うサンプル。catalog の日本語版と同じ内容で、作り直したら dataviz-app 側のファイルも更新します。`python3 scripts/build-sample.py` で `data/source/2015DW_050SL_TM.xlsx` から作り直せます
 - `supabase/migrations/`：シェア用テーブルの SQL
 
 ## データの読み込み順
