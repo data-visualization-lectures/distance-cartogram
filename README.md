@@ -12,7 +12,7 @@
 
 ## 現在の状態
 
-公開前です。編集画面・公開ページ・公開シェアの本番側（テーブルと関数）と catalog への登録まであり、紹介ページとツール一覧への登録が残っています。
+2026-12-15 に公開しました。編集画面・公開ページ・公開シェア・catalog・紹介ページ・ツール一覧まで揃っています。
 
 | 機能 | 状態 |
 |---|---|
@@ -25,7 +25,7 @@
 | SVG / PNG / CSV / JSON の書き出し、凡例 | 実装済み |
 | 公開シェア（`share.html`、`distance_cartogram_shares`、`publish-distance-cartogram-share`） | 実装済み。本番のテーブルと関数は 2026-12-15 に適用し、同日に本番ホストで保存 → シェア → 公開ページの表示まで確認（下の「公開シェア」） |
 | catalog | 登録済み（dataviz-app の `public/catalog.json`、id `distance-cartogram-jp-prefecture-travel-time-2015`。ファイルは `public/data/distance-cartogram/` の日本語版と英語版） |
-| 紹介ページ、ツール一覧 | 未登録 |
+| 紹介ページ、ツール一覧 | 登録済み（`dataviz-jp` と `tools-data-viz-lectures` の `content/post/distance-cartogram/`、「使い分け」「機能紹介」のカード、更新情報）。2026-12-15 に `www.dataviz.jp`・`app.dataviz.jp`・`tools.data-viz-lectures.com` の3つで掲載を確認 |
 
 設計と残りの手順は `docs/HANDOFF.md` にあります。試作は `prototype/` に残しています。
 
